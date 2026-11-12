@@ -6,7 +6,12 @@ from pydantic import ValidationError
 
 from dev_orchestration.adapters import endpoint as endpoint_module
 from dev_orchestration.adapters.base import AgentRequest, EndpointKeyMissingError, FakeAdapter
-from dev_orchestration.adapters.claude import READ_ONLY_TOOLS, ClaudeAdapter
+from dev_orchestration.adapters.claude import (
+    READ_ONLY_SHELL,
+    READ_ONLY_TOOLS,
+    ClaudeAdapter,
+    shell_allowlist,
+)
 from dev_orchestration.adapters.endpoint import endpoint_env, reprice_usage
 from dev_orchestration.adapters.registry import DEFAULT_ROLES, RoleRegistry
 from dev_orchestration.config.models import EndpointConfig, RoleConfig
@@ -39,8 +44,41 @@ def test_write_role_gets_edit_permission_and_only_declared_commands():
         "Write",
         f"Bash({TEST_CMD}:*)",
         "Bash(.venv/bin/ruff check src:*)",
+        "Bash(.venv/bin/python -m pytest:*)",
+        *(f"Bash({c}:*)" for c in READ_ONLY_SHELL),
     ]
     assert "--dangerously-skip-permissions" not in cmd
+
+
+@pytest.mark.parametrize(
+    ("command", "prefix"),
+    [
+        ("python3 -m unittest discover -s tests -p 'test_*.py'", "python3 -m unittest"),
+        (".venv/bin/python -m pytest -p no:cacheprovider", ".venv/bin/python -m pytest"),
+        ("node --test tests/", "node --test"),
+        ("npm run test:run", "npm run test:run"),
+        ("npx vitest run src", "npx vitest"),
+    ],
+)
+def test_validation_commands_also_allow_their_test_runner(command, prefix):
+    rules = shell_allowlist((command,))
+    assert rules[0] == f"Bash({command}:*)"
+    assert f"Bash({prefix}:*)" in rules
+
+
+def test_shell_allowlist_keeps_other_commands_exact_and_excludes_code_runners():
+    rules = shell_allowlist(
+        (
+            "git add -A -- migrations/gcp && node scripts/validate.mjs",
+            "python3 -m pip install x",
+        )
+    )
+    joined = " ".join(rules)
+    assert "Bash(git add -A -- migrations/gcp && node scripts/validate.mjs:*)" in rules
+    assert "Bash(python3 -m pip:*)" not in rules
+    assert "Bash(node:*)" not in rules
+    for unsafe in ("python3 -c", "node -e", "find", "sed", "tee", "sort", "rm"):
+        assert f"Bash({unsafe}:*)" not in joined
 
 
 def test_read_only_role_command_is_unchanged_by_write_support():

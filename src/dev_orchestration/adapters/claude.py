@@ -2,6 +2,8 @@
 
 import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -21,8 +23,73 @@ from dev_orchestration.adapters.usage import UsageObservation, launch_provider
 
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
 # What a write role may do without asking: read and edit files in its worktree.
-# Shell access is limited to the project's declared validation commands.
+# Shell access is limited to the project's declared validation commands, their test
+# runners (so a single test file or a verbose run is allowed), and read-only commands.
 WRITE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write")
+# Commands that only read. Excluded on purpose: anything that runs arbitrary code
+# (python -c, node -e), writes (sort -o, tee, sed -i), or can do either (find -exec).
+READ_ONLY_SHELL = (
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "ls",
+    "grep",
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+)
+_TEST_MODULES = {"unittest", "pytest"}
+_PACKAGE_RUNNERS = {"npm", "pnpm", "yarn"}
+_NPX_TOOLS = {"vitest", "jest", "tsc", "eslint"}
+
+
+def _runner_prefix(command: str) -> str | None:
+    """The test-runner part of one validation command, or None to keep it exact."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    program = os.path.basename(tokens[0])
+    if (
+        program.startswith("python")
+        and tokens[1:2] == ["-m"]
+        and tokens[2:3]
+        and tokens[2] in _TEST_MODULES
+    ):
+        return " ".join(tokens[:3])
+    if program == "node" and "--test" in tokens:
+        return f"{tokens[0]} --test"
+    if program in _PACKAGE_RUNNERS and tokens[1:2] == ["run"] and len(tokens) >= 3:
+        return " ".join(tokens[:3])
+    if program == "npx" and tokens[1:2] and tokens[1] in _NPX_TOOLS:
+        return " ".join(tokens[:2])
+    return None
+
+
+def shell_allowlist(validation_commands: tuple[str, ...]) -> list[str]:
+    """Bash permission rules for a write role, without duplicates, in a stable order."""
+    rules: list[str] = []
+
+    def add(prefix: str) -> None:
+        rule = f"Bash({prefix}:*)"
+        if rule not in rules:
+            rules.append(rule)
+
+    for command in validation_commands:
+        add(command)
+    for command in validation_commands:
+        for part in re.split(r"\s*&&\s*", command):
+            prefix = _runner_prefix(part.strip())
+            if prefix:
+                add(prefix)
+    for command in READ_ONLY_SHELL:
+        add(command)
+    return rules
+
 
 DEFAULT_TIMEOUT_SECONDS = 1800
 
@@ -111,7 +178,7 @@ class ClaudeAdapter:
             # Headless mode cannot answer a permission prompt, so without this
             # every edit is refused. acceptEdits covers file edits only; any
             # command not listed here is still refused rather than run.
-            allowed = [*WRITE_TOOLS, *(f"Bash({c}:*)" for c in request.validation_commands)]
+            allowed = [*WRITE_TOOLS, *shell_allowlist(request.validation_commands)]
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools", ",".join(allowed)]
         if request.expected_schema:
             cmd += ["--json-schema", request.expected_schema.read_text(encoding="utf-8")]
