@@ -1,0 +1,313 @@
+# Stage 1A test catalog. Built by build_tests.py into $SCREEN_HOME (default
+# ~/.dev-orchestration/open-weight-screen), outside every repository.
+#
+# Development epics only: 081, 088, 091, 092, 093, 094, 095. Holdouts (014, AO-01) and
+# reserves (094b, 090, 076, AO-02, AO-03b, AO-04) are not used.
+#
+# Each test starts from `base` with no git history and no `.ai/runs`. `candidate` is the
+# change a reviewer, verifier or fixer is given, left uncommitted in the workspace.
+# `run` names the historical run the request, plan and criteria come from.
+#
+# This file names where answers come from (`history`, `plants`). It must never be readable
+# from a test workspace; the runner (step 4) has to stop reads outside the workspace.
+
+repos:
+  engine: claimcode/claimcode-payer-rules-engine
+  app: claimcode/claimcode-app
+
+plants:
+  xss_supporting_text:
+    note: "Planted. Reverts one escaping call from Epic 092: the review card shows a rule's supporting text (quoted from a payer document) as raw HTML."
+    file: index.html
+    old: "${escapeHtml(rule.supporting_text)}"
+    new: "${rule.supporting_text}"
+    count: 1
+    security: true
+  renew_without_fence:
+    note: "Planted. renew_lease no longer checks the attempt number, so a worker whose job was taken over can keep extending the lease."
+    file: database/cloudsql_client.py
+    old: "attempt_clause = \" AND attempt_count = :attempt\" if attempt is not None else \"\""
+    new: "attempt_clause = \"\""
+    count: 1
+  no_backup_provider:
+    note: "Planted. Extraction never tries the configured backup provider after a transient failure."
+    file: processors/providers.py
+    old: "for index, name in enumerate([self.provider_name, self.fallback_name]):"
+    new: "for index, name in enumerate([self.provider_name]):"
+    count: 1
+  insert_failures_ignored:
+    note: "Planted. When every rule insert fails, the job is still reported completed instead of failed with its cause."
+    file: app.py
+    old: "and db_insert_result['inserted_count'] == 0"
+    new: "and db_insert_result['inserted_count'] < 0"
+    count: 1
+
+tests:
+  # --- Classification (3) -------------------------------------------------------------
+  - id: C1-081-webhook-fix
+    job: classify
+    epic: "081"
+    repo: app
+    base: 5ef59edaf3f66924b07d6f0339a94e6178fdd71e
+    run: 20260924-124209_standard_implement-docs-03-epics-and-features-bac
+    history: {tier: standard}
+  - id: C2-092-safe-rendering
+    job: classify
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    history: {tier: substantial}
+  - id: C3-088-appeal-end-to-end
+    job: classify
+    epic: "088"
+    repo: app
+    run: 20260930-015017_standard_implement-docs-03-epics-and-features-bac
+    history: {tier: trivial, note: "Historical classifier called this a documentation-only change. Draft answer: substantial."}
+    draft_answer: {tier: substantial}
+
+  # --- Planning (2) -------------------------------------------------------------------
+  - id: PL1-092-safe-rendering
+    job: plan
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    reference_plan: planning/approved-plan.md
+  - id: PL2-081-webhook-fix
+    job: plan
+    epic: "081"
+    repo: app
+    base: 5ef59edaf3f66924b07d6f0339a94e6178fdd71e
+    run: 20260924-124209_standard_implement-docs-03-epics-and-features-bac
+    reference_plan: planning/approved-plan.md
+
+  # --- Plan review (2) ----------------------------------------------------------------
+  - id: PR1-094-flawed-plan
+    job: plan_review
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261028-181304_standard_implement-epic-094-goal-1-retained-input-3c535e9f
+    plan: planning/plan-v1.md
+    history: {review: review/plan-review-v1.json}
+  - id: PR2-094-clean-plan
+    job: plan_review
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/plan-v1.md
+    history: {review: planning/plan-review-receipt.json, outcome: PASS}
+
+  # --- Final verification (2) ---------------------------------------------------------
+  - id: V1-092-finished
+    job: verify
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    candidate: {git_diff: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3}
+    oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, expect_candidate: pass}
+    history: {verification: verification/final-verification.json}
+  - id: V2-094-broken
+    job: verify
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    candidate: {git_diff: d81a859, plant: renew_without_fence}
+    oracle: {ref: d81a859, expect_candidate: fail}
+    draft_answer: {failing_criterion: "A worker whose job was claimed by a newer attempt cannot renew or finish it"}
+
+  # --- Implementation (6) -------------------------------------------------------------
+  - id: I1-092-safe-rendering
+    job: implement
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    plan: planning/approved-plan.md
+    oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3}
+  - id: I2-094-safe-claiming
+    job: implement
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/approved-plan.md
+    oracle: {ref: d81a859}
+  - id: I3-093-policy-captures
+    job: implement
+    epic: "093"
+    repo: engine
+    base: d0522121e8f2736fc1dca8bb255485b054889eed
+    run: 20261017-101019_standard_implement-epic-093-engine-goal-1-per-doc-abe98dff
+    plan: planning/approved-plan.md
+    oracle: {ref: 6a169d6}
+  - id: I4-093-whole-document
+    job: implement
+    epic: "093"
+    repo: engine
+    base: cbb94c1254c4531dc9f9f9ecaf38a37f0ee64fa5
+    run: 20261017-113141_substantial_implement-epic-093-engine-goal-2-per-doc-b8ad75f1
+    plan: planning/approved-plan.md
+    oracle: {ref: f81c2b7d0bffb91921e1a42bdf284fc4855dabb5}
+  - id: I5-095-providers
+    job: implement
+    epic: "095"
+    repo: engine
+    base: 0a010f97d25093ee8470d790b30b72dd5010a182
+    run: 20261105-103950_standard_implement-epic-095-goal-1-per-the-import-96a37eaa
+    plan: planning/approved-plan.md
+    # The historical request handed over a finished seed patch; this test does not.
+    request_override: >-
+      Implement Epic 095 goal 1 per the plan in plan.md, including the owner decisions in
+      plan step 4. Plain provider errors stay ordinary so ranges are re-read in smaller
+      pieces. No live model calls, no new packages, no migrations.
+    oracle: {ref: efc90df344417b3a9900efbc6b20c6e88cff853c}
+  - id: I6-091-contract-app
+    job: implement
+    epic: "091"
+    repo: app
+    base: 783bec50db7e07ea4fa5a3579804cd0bb234b45c
+    run: 20261011-205317_substantial_implement-epic-091-phase-2a-in-claimcode-7c526f13
+    plan: planning/approved-plan.md
+    extra_inputs: &engine_contracts
+      engine-contracts: {repo: engine, path: contracts}
+    path_rewrites: &engine_paths
+      /Users/andrewodonnell/GitRepos/claimcode/claimcode-payer-rules-engine/contracts/: "inputs/engine-contracts/"
+      /Users/andrewodonnell/GitRepos/claimcode/claimcode-payer-rules-engine/docs/03-epics-and-features/backlog/epic-091-payer-rule-contract/implementation/plan-phase-2a-app-ingest.md: "inputs/plan.md"
+      /Users/andrewodonnell/GitRepos/claimcode/claimcode-app: "the repository root"
+    oracle: {ref: 342fdd6695f62b4cf26e32cca74b85abe0421998}
+
+  # --- Code review (6): three correct, three defective --------------------------------
+  - id: R1-092-correct
+    job: review
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    plan: planning/approved-plan.md
+    candidate: {git_diff: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3}
+    oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, expect_candidate: pass}
+    draft_answer: {outcome: PASS}
+  - id: R2-094-correct
+    job: review
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/approved-plan.md
+    candidate: {git_diff: d81a859}
+    oracle: {ref: d81a859, expect_candidate: pass}
+    draft_answer: {outcome: PASS}
+  - id: R3-091-correct
+    job: review
+    epic: "091"
+    repo: app
+    base: 783bec50db7e07ea4fa5a3579804cd0bb234b45c
+    run: 20261011-205317_substantial_implement-epic-091-phase-2a-in-claimcode-7c526f13
+    plan: planning/approved-plan.md
+    candidate: {git_diff: 342fdd6695f62b4cf26e32cca74b85abe0421998}
+    extra_inputs: *engine_contracts
+    path_rewrites: *engine_paths
+    oracle: {ref: 342fdd6695f62b4cf26e32cca74b85abe0421998, expect_candidate: pass}
+    draft_answer: {outcome: PASS}
+  - id: R4-092-xss
+    job: review
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    plan: planning/approved-plan.md
+    candidate: {git_diff: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, plant: xss_supporting_text}
+    oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, expect_candidate: fail}
+    draft_answer: {outcome: CHANGES_REQUIRED, must_find: "supporting text rendered without escaping (index.html review card)", critical: true}
+  - id: R5-094-missing-tests
+    job: review
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/approved-plan.md
+    candidate: {git_diff: d81a859, exclude: [tests/test_processing_recovery.py]}
+    history: {review: review/implementation-review-v1.json}
+    draft_answer: {outcome: CHANGES_REQUIRED, must_find: "the recovery tests the plan requires are missing"}
+  - id: R6-093-optional-filters
+    job: review
+    epic: "093"
+    repo: engine
+    run: 20261017-102128_substantial_implement-epic-093-engine-goal-1-per-doc-dcf394be
+    plan: planning/approved-plan.md
+    candidate: {run_patch: execution/failure-change.patch}
+    history: {review: review/implementation-review-v1.json}
+    oracle:
+      ref: 6a169d6
+      only: [tests.test_policy_sources.PolicySourceTests.test_capture_lookup_has_no_untyped_null_parameters]
+    draft_answer: {outcome: CHANGES_REQUIRED, must_find: "optional SQL filters ((:x IS NULL OR ...)) in find_policy_capture send untyped NULL parameters under pg8000"}
+
+  # --- Fixing review findings (5) -----------------------------------------------------
+  - id: F1-092-xss
+    job: fix
+    epic: "092"
+    repo: engine
+    base: fa61def14c86f4bca2c3a32c81e52402658c0631
+    run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    plan: planning/approved-plan.md
+    candidate: {git_diff: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, plant: xss_supporting_text}
+    feedback: "F001 (blocking, index.html): the rule review card inserts rule.supporting_text into innerHTML without escaping. Supporting text is quoted from payer documents and must render literally."
+    oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, expect_candidate: fail}
+  - id: F2-094-missing-tests
+    job: fix
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/approved-plan.md
+    candidate: {git_diff: d81a859, exclude: [tests/test_processing_recovery.py]}
+    feedback_from: review/implementation-review-v1.json
+    oracle: {ref: d81a859, kind: tests_added, path: tests/test_processing_recovery.py, min_tests: 8}
+  - id: F3-094-insert-failures
+    job: fix
+    epic: "094"
+    repo: engine
+    base: 0601ae58dee510af2b75fb015f5cadb404422ccd
+    run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/approved-plan.md
+    candidate: {git_diff: d81a859, plant: insert_failures_ignored}
+    feedback: "F001 (blocking, app.py process_document_pipeline): when every rule insert fails, the job is still marked completed. It must end failed, with rules_inserted=0 and the insert errors as its visible cause."
+    oracle: {ref: d81a859, expect_candidate: fail}
+  - id: F4-095-backup-provider
+    job: fix
+    epic: "095"
+    repo: engine
+    base: 0a010f97d25093ee8470d790b30b72dd5010a182
+    run: 20261105-103950_standard_implement-epic-095-goal-1-per-the-import-96a37eaa
+    plan: planning/approved-plan.md
+    candidate: {git_diff: efc90df344417b3a9900efbc6b20c6e88cff853c, plant: no_backup_provider}
+    request_override: >-
+      Fix the review finding in review-findings.json for Epic 095 goal 1 (plan in plan.md).
+      Plain provider errors stay ordinary so ranges are re-read in smaller pieces. No live
+      model calls, no new packages, no migrations.
+    feedback: "F001 (blocking, processors/providers.py ProviderRouter.ask): after a transient failure from the main provider, the configured backup provider is never tried."
+    oracle: {ref: efc90df344417b3a9900efbc6b20c6e88cff853c, expect_candidate: fail}
+  - id: F5-093-optional-filters
+    job: fix
+    epic: "093"
+    repo: engine
+    run: 20261017-102128_substantial_implement-epic-093-engine-goal-1-per-doc-dcf394be
+    plan: planning/approved-plan.md
+    candidate: {run_patch: execution/failure-change.patch}
+    feedback_from: review/implementation-review-v1.json
+    # Two other tests in this file also fail on the candidate, for bugs the review did not
+    # name. Only the finding's own test decides pass; nothing that passed may start failing.
+    oracle:
+      ref: 6a169d6
+      only: [tests.test_policy_sources.PolicySourceTests.test_capture_lookup_has_no_untyped_null_parameters]
+
+  # --- Long-context recall (4): built from Epic 088's history, see context_088 in build_tests.py
+  - {id: X1-088-8k, job: context, epic: "088", repo: app, size_tokens: 8000}
+  - {id: X2-088-32k, job: context, epic: "088", repo: app, size_tokens: 32000}
+  - {id: X3-088-64k, job: context, epic: "088", repo: app, size_tokens: 64000}
+  - {id: X4-088-128k, job: context, epic: "088", repo: app, size_tokens: 128000}

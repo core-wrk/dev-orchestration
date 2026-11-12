@@ -80,7 +80,9 @@ def run(cmd: list[str], cwd: Path, timeout: int = 900) -> tuple[int, str]:
     return proc.returncode, (proc.stdout + proc.stderr)
 
 
-def runner(files: list[str], tree: Path, node_modules: Path | None) -> list[list[str]]:
+def runner(
+    files: list[str], tree: Path, node_modules: Path | None, python: str = sys.executable
+) -> list[list[str]]:
     """One or more commands, by file type."""
     cmds: list[list[str]] = []
     node_tests = [f for f in files if f.endswith((".cjs", ".js", ".mjs")) and "functions/" not in f]
@@ -96,13 +98,15 @@ def runner(files: list[str], tree: Path, node_modules: Path | None) -> list[list
         cmds.append([str(node_modules / ".bin" / "vitest"), "run", "--root", "functions", *rel])
     for test in py_tests:
         module = test[:-3].replace("/", ".")
-        cmds.append([sys.executable, "-m", "unittest", module])
+        cmds.append([python, "-m", "unittest", module])
     return cmds
 
 
-def run_all(files: list[str], tree: Path, node_modules: Path | None) -> tuple[str, str]:
+def run_all(
+    files: list[str], tree: Path, node_modules: Path | None, python: str = sys.executable
+) -> tuple[str, str]:
     """Returns (status, tail). status: pass | fail | not_run."""
-    cmds = runner(files, tree, node_modules)
+    cmds = runner(files, tree, node_modules, python)
     if not cmds:
         return "not_run", "no runnable command"
     worst, tail = "pass", ""
@@ -196,7 +200,9 @@ FINALS: dict[str, str] = {}
 def main() -> int:
     only = set(sys.argv[1:])
     manifest = list(csv.DictReader((HERE / "epics.csv").open(encoding="utf-8")))
-    node_modules = Path(os.environ["APP_NODE_MODULES"]) if os.environ.get("APP_NODE_MODULES") else None
+    node_modules = (
+        Path(os.environ["APP_NODE_MODULES"]) if os.environ.get("APP_NODE_MODULES") else None
+    )
     rows = []
     for epic_row in manifest:
         epic = epic_row["epic"]
