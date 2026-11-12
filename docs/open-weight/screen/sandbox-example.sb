@@ -1,0 +1,8 @@
+(version 1)
+(allow default)
+(deny file-read-data file-write*
+  (subpath "$HOME/GitRepos")
+  (subpath "$HOME/.dev-orchestration/open-weight-screen/keys") (subpath "$HOME/.dev-orchestration/open-weight-screen/refs") (subpath "$HOME/.dev-orchestration/open-weight-screen/tests")
+  (subpath "$HOME/.claude/projects") (subpath "$HOME/.claude-mem")
+  (subpath "/private/tmp/claude-501"))
+(allow file-read-data file-write* (subpath "$HOME/.dev-orchestration/open-weight-screen/tests/<test-id>"))
