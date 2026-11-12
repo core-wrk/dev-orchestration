@@ -242,12 +242,16 @@ confirms almost no tokens were produced. This is a server stall, not the model b
 It is recorded as a `timeout`, flagged as a stall, and will be re-run.
 
 **Proposal.** The runner watches the CLI's transcript while a test runs. If nothing new is
-written for 5 minutes (no model output and no tool result), it ends the call and records
+written for 10 minutes (no model output and no tool result), it ends the call and records
 `stalled` instead of `timeout`. A stall counts as an infrastructure fault: it gets the one
 retry, and it does not count against the model. A model that is working but slow keeps
 writing to its transcript, so it still runs to the 30-minute limit as before.
 
-**How we'd know it works.** A test with a stalled call ends within about 6 minutes and is
-recorded `stalled` and retried once. The tests that legitimately ran long in this round
-(Nemotron's I1, I3 and I4) would not have been cut off, because their transcripts were still
-growing.
+**Why 10 minutes.** A slow model can go quiet while it writes one long response. In this
+round the longest silences were 6.8 minutes (Nemotron I1), 5.0 minutes (I4) and 0.9 minutes
+(I3). A 5-minute threshold would have wrongly cut off I1. The I5 stall was about 23 minutes
+of silence.
+
+**How we'd know it works.** A test with a stalled call ends within about 11 minutes, is
+recorded `stalled`, and is retried once. Re-checking this round's transcripts, I1, I3 and I4
+are not cut off and I5 is.
