@@ -50,7 +50,13 @@ class ReadOnlyRoleUnsupportedError(RuntimeError):
 
 
 class RoleRegistry:
-    def __init__(self, roles: dict[str, RoleConfig], adapters: dict[str, AgentAdapter]) -> None:
+    def __init__(
+        self,
+        roles: dict[str, RoleConfig],
+        adapters: dict[str, AgentAdapter],
+        validation_commands: tuple[str, ...] = (),
+    ) -> None:
+        self.validation_commands = validation_commands
         self.roles = roles
         self.adapters = adapters
 
@@ -93,6 +99,10 @@ class RoleRegistry:
                     "restriction cannot be enforced."
                 )
             allowed = list(READ_ONLY_TOOLS)
+        else:
+            kwargs.setdefault("write_access", True)
+            kwargs.setdefault("validation_commands", self.validation_commands)
+        kwargs.setdefault("endpoint", binding.endpoint)
         kwargs.setdefault("timeout_seconds", binding.timeout_seconds)
         return AgentRequest(
             role=role,
@@ -126,4 +136,9 @@ def default_registry(
         "codex": CodexAdapter(binary=discover_codex(codex_override)),
         "claude": ClaudeAdapter(),
     }
-    return RoleRegistry(roles=roles, adapters=adapters)
+    commands = (
+        tuple(item.command for item in project_config.validation.values())
+        if project_config is not None
+        else ()
+    )
+    return RoleRegistry(roles=roles, adapters=adapters, validation_commands=commands)

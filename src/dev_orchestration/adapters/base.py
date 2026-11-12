@@ -17,6 +17,7 @@ from dev_orchestration.context.packet import ContextPacket
 
 if TYPE_CHECKING:
     from dev_orchestration.adapters.usage import UsageObservation
+    from dev_orchestration.config.models import EndpointConfig
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,24 @@ class AgentRequest:
     context: ContextPacket | None = None
     on_process_started: Callable[[int], None] | None = None
     on_process_finished: Callable[[], None] | None = None
+    # A role that may edit its worktree. Adapters that need an explicit grant
+    # (the Claude CLI in headless mode) use this plus the project's declared
+    # validation commands, and nothing broader.
+    write_access: bool = False
+    validation_commands: tuple[str, ...] = ()
+    endpoint: EndpointConfig | None = None
+
+
+class EndpointKeyMissingError(RuntimeError):
+    """A role routes to a custom endpoint but its key variable is unset or empty."""
+
+    def __init__(self, role: str, variable: str) -> None:
+        super().__init__(
+            f"role {role!r} routes to a custom endpoint but environment variable "
+            f"{variable!r} is not set; refusing to fall back to the provider's own service"
+        )
+        self.role = role
+        self.variable = variable
 
 
 class AgentTimeoutError(RuntimeError):

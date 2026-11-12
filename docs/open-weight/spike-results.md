@@ -72,3 +72,20 @@ fix write permissions (gap 1), add optional per-role `base_url` and auth-token e
 settings that the adapter sets on its subprocess (gap 4), and take cost from the provider
 (gap 2). Revisit if Stage 1A shows the Claude CLI's prompts or tool format hurt open-model
 quality.
+
+## Re-run after the adapter changes ([`adapter-plan.md`](./adapter-plan.md))
+
+Standard `divide` task, Qwen3.8-27B, every role routed by an `endpoint:` setting in
+`.ai/project.yaml`. No `.claude/settings.json`, no shell routing variables.
+
+- **Outcome:** `COMPLETE_LOCAL`. Plan review, implementation review and final verification
+  all PASS. The implementer edited files and ran its own checks with no workaround
+  (gaps 1, 3 and 4 closed).
+- **Cost (gap 2):** recorded cost is now a list-price estimate tagged
+  `openrouter_list_price_estimate`, not the Claude-priced figure. Recorded: **$0.0698**.
+  OpenRouter's counter for the same run, once settled: **$0.0485**. The estimate is about
+  44% **high**, which misses the plan's 10% target. Likely cause: the catalog's default
+  price differs from what the serving provider actually charged, and implicit caching.
+  Treat the recorded figure as an upper bound. Per-call exact cost is not available from the
+  Claude CLI; the key's own counter is exact but lags about 30 seconds.
+- **Spend:** $0.049 for this run; $0.293 on the key in total.

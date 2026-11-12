@@ -140,11 +140,43 @@ class ProjectConfig(BaseModel):
         return self
 
 
+class EndpointConfig(BaseModel):
+    """Where a role's model requests go instead of the provider's own service.
+
+    The file names the environment variable that holds the key and never the
+    key itself.
+    """
+
+    base_url: str
+    api_key_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+    model_config = {"frozen": True}
+
+    @field_validator("base_url")
+    @classmethod
+    def require_secure_url(cls, value: str) -> str:
+        local = value.startswith(("http://localhost", "http://127.0.0.1"))
+        if not (value.startswith("https://") or local):
+            raise ValueError("endpoint base_url must be https:// (or http://localhost)")
+        return value.rstrip("/")
+
+
 class RoleConfig(BaseModel):
     adapter: str
     model: str | None = None
     reasoning: str | None = None
     timeout_seconds: int | None = Field(default=None, gt=0)
+    endpoint: EndpointConfig | None = None
+
+    @model_validator(mode="after")
+    def endpoint_needs_claude_and_a_model(self) -> "RoleConfig":
+        if self.endpoint is None:
+            return self
+        if self.adapter != "claude":
+            raise ValueError("a role endpoint is only supported on the claude adapter")
+        if not self.model:
+            raise ValueError("a role endpoint requires an explicit model")
+        return self
 
 
 class GlobalConfig(BaseModel):

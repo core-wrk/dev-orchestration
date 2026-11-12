@@ -15,10 +15,14 @@ from dev_orchestration.adapters.base import (
     AgentTimeoutError,
     compose_prompt,
 )
+from dev_orchestration.adapters.endpoint import endpoint_env, reprice_usage
 from dev_orchestration.adapters.tokens import claude_usage
 from dev_orchestration.adapters.usage import UsageObservation, launch_provider
 
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
+# What a write role may do without asking: read and edit files in its worktree.
+# Shell access is limited to the project's declared validation commands.
+WRITE_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write")
 
 DEFAULT_TIMEOUT_SECONDS = 1800
 
@@ -103,6 +107,12 @@ class ClaudeAdapter:
             # because nothing can answer a permission or workspace-trust
             # prompt in a fresh, dev-orch-managed worktree.
             cmd += ["--tools", tools, "--allowedTools", tools, "--dangerously-skip-permissions"]
+        elif request.write_access:
+            # Headless mode cannot answer a permission prompt, so without this
+            # every edit is refused. acceptEdits covers file edits only; any
+            # command not listed here is still refused rather than run.
+            allowed = [*WRITE_TOOLS, *(f"Bash({c}:*)" for c in request.validation_commands)]
+            cmd += ["--permission-mode", "acceptEdits", "--allowedTools", ",".join(allowed)]
         if request.expected_schema:
             cmd += ["--json-schema", request.expected_schema.read_text(encoding="utf-8")]
         cmd += ["-p", compose_prompt(request)]
@@ -111,6 +121,11 @@ class ClaudeAdapter:
     def run(self, request: AgentRequest) -> AgentResult:
         started = datetime.now(UTC)
         timeout = request.timeout_seconds or DEFAULT_TIMEOUT_SECONDS
+        extra: dict = {}
+        if request.endpoint is not None:
+            extra["env"] = endpoint_env(
+                request.role, request.endpoint, request.model_alias or "", os.environ
+            )
         if request.on_process_started is None:
             try:
                 proc = subprocess.run(
@@ -120,6 +135,7 @@ class ClaudeAdapter:
                     cwd=request.cwd,
                     timeout=timeout,
                     check=False,
+                    **extra,
                 )
                 stdout, stderr, returncode = proc.stdout, proc.stderr, proc.returncode
             except subprocess.TimeoutExpired as exc:
@@ -132,6 +148,7 @@ class ClaudeAdapter:
                 text=True,
                 cwd=request.cwd,
                 start_new_session=True,
+                **extra,
             )
             request.on_process_started(proc.pid)
             try:
@@ -173,6 +190,8 @@ class ClaudeAdapter:
             }
             returncode = returncode or 1
         model, usage = claude_call_usage(envelope, request.model_alias)
+        if request.endpoint is not None:
+            usage = reprice_usage(usage, request.model_alias or "", request.endpoint)
         return AgentResult(
             provider=self.name,
             model=model,
