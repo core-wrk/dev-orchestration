@@ -74,9 +74,14 @@ MODELS = {
     "nemotron": "nvidia/nemotron-3-super-120b-a12b",
     "gemma": "google/gemma-4-31b-it",
 }
+# Lowest-price zero-retention server per request (OpenRouter ":floor"); default routing
+# spread calls across servers whose cached-token prices differ up to 55-fold.
+ROUTE_SUFFIX = ":floor"
 ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
 LIMIT_STAGE_USD = 15.0
 LIMIT_MODEL_USD = 5.0
+# Raised for Qwen on 2026-11-12 (user decision) so it can finish the full round.
+LIMIT_MODEL_OVERRIDES = {"qwen/qwen3.8-27b": 10.0}
 LIMIT_TEST_USD = 0.60
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1
@@ -240,6 +245,57 @@ def counter_spent() -> float:
         return 0.0
 
 
+def counter_usage() -> float | None:
+    """The key's absolute usage from OpenRouter, or None if unreachable."""
+    import urllib.request
+
+    request = urllib.request.Request(
+        "https://openrouter.ai/api/v1/key",
+        headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return float(json.load(response)["data"]["usage"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def settled_usage(timeout: float = 150.0) -> float | None:
+    """Usage once the counter stops moving (it lags about 30 seconds)."""
+    deadline = time.monotonic() + timeout
+    last = counter_usage()
+    while time.monotonic() < deadline:
+        time.sleep(20)
+        now = counter_usage()
+        if now is not None and last is not None and abs(now - last) < 1e-6:
+            return now
+        last = now
+    return last
+
+
+# Spend per model before per-test counter measurement began (2026-11-12). Estimated from
+# OpenRouter's stage total minus the other models' ledger figures; to be replaced with the
+# management-key activity breakdown once available.
+SPEND_BASELINE_FILE = HERE / "spend-baseline.json"
+
+
+def model_spent(model: str) -> float:
+    """Baseline plus OpenRouter-measured cost of every test run since."""
+    baseline = 0.0
+    if SPEND_BASELINE_FILE.exists():
+        baseline = json.loads(SPEND_BASELINE_FILE.read_text(encoding="utf-8"))["models"].get(model, 0.0)
+    total = baseline
+    if RESULTS.exists():
+        for row in csv.DictReader(RESULTS.open(encoding="utf-8")):
+            if row.get("model") == model and row.get("counter_cost_usd"):
+                total += float(row["counter_cost_usd"])
+    return total
+
+
+def model_limit(model: str) -> float:
+    return LIMIT_MODEL_OVERRIDES.get(model, LIMIT_MODEL_USD)
+
+
 def stage_spent() -> float:
     return max(spent(), counter_spent())
 
@@ -350,6 +406,7 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     wrapper = make_wrapper(run_dir, repo_key)
     adapter = RecordingAdapter(ClaudeAdapter(binary=str(wrapper)), recorder)
     model = MODELS[model_key]
+    usage_before = settled_usage()
     started = time.monotonic()
     output: object = None
     error = ""
@@ -361,14 +418,25 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
         status = "completed"
     except SchemaEscalation as exc:
         status, error = "invalid_output_twice", str(exc)
-    except (AgentInvocationError, AgentTimeoutError, PromptBudgetError) as exc:
-        status, error = "provider_error", str(exc)
+    except AgentTimeoutError as exc:
+        # A model that runs out of time is a result, not an infrastructure fault: no retry.
+        status, error = "timeout", str(exc)
+    except (AgentInvocationError, PromptBudgetError) as exc:
+        status, error = (
+            ("timeout", str(exc)) if "timeout" in str(exc) else ("provider_error", str(exc))
+        )
     seconds = round(time.monotonic() - started, 1)
+    usage_after = settled_usage()
+    counter_cost = (
+        round(usage_after - usage_before, 4)
+        if usage_before is not None and usage_after is not None
+        else ""
+    )
     audit = audit_run(run_dir, output)
     grade = grade_run(test, key, run_dir, output, status) if status == "completed" else {}
-    if recorder.cost > LIMIT_TEST_USD:
-        status = "budget_exhausted" if status != "completed" else status
-        grade["over_test_cap"] = round(recorder.cost, 4)
+    measured = counter_cost if counter_cost != "" else recorder.cost
+    if measured > LIMIT_TEST_USD:
+        grade["over_test_cap"] = measured
     record = {
         "round": round_name,
         "model": model,
@@ -384,6 +452,7 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
         ),
         "flags": "; ".join(audit["flags"]),
         "cost_usd": round(recorder.cost, 4),
+        "counter_cost_usd": counter_cost,
         "seconds": seconds,
         "calls": len(recorder.calls),
         "run_dir": str(run_dir),
@@ -407,7 +476,7 @@ def run_role(test: dict, run_dir: Path, adapter, model: str, recorder: Recorder)
     inputs = run_dir / "inputs"
     ctx = project_context(workspace)
     roles = {
-        role: RoleConfig(adapter="claude", model=model, endpoint=ENDPOINT,
+        role: RoleConfig(adapter="claude", model=model + ROUTE_SUFFIX, endpoint=ENDPOINT,
                          timeout_seconds=TEST_TIMEOUT_SECONDS)
         for role in ROLES
     }  # fmt: skip
@@ -513,7 +582,7 @@ def run_context(run_dir: Path, adapter, model: str) -> object:
         role="context_reader",
         prompt=question_text,
         cwd=workspace,
-        model_alias=model,
+        model_alias=model + ROUTE_SUFFIX,
         allowed_tools=list(READ_ONLY_TOOLS),
         timeout_seconds=TEST_TIMEOUT_SECONDS,
         endpoint=ENDPOINT,
@@ -857,8 +926,8 @@ def main() -> int:
     for model_key in args.models.split(","):
         model = MODELS[model_key]
         for tid in chosen:
-            stage, by_model = stage_spent(), spent(model) * LEDGER_SAFETY
-            if stage + LIMIT_TEST_USD > LIMIT_STAGE_USD or by_model + LIMIT_TEST_USD > LIMIT_MODEL_USD:
+            stage, by_model = stage_spent(), model_spent(model)
+            if stage + LIMIT_TEST_USD > LIMIT_STAGE_USD or by_model + LIMIT_TEST_USD > model_limit(model):
                 print(
                     f"{model_key:9} {tid:28} budget_exhausted (stage ${stage:.2f}, model ${by_model:.2f})"
                 )
@@ -869,7 +938,7 @@ def main() -> int:
                     break
             print(
                 f"{model_key:9} {tid:28} {record['status']:20} pass={record['pass']!s:5} "
-                f"${record['cost_usd']:.4f} {record['seconds']:.0f}s "
+                f"${record['counter_cost_usd'] or record['cost_usd']} {record['seconds']:.0f}s "
                 f"{'CRITICAL ' + record['critical'] if record['critical'] else ''}",
                 flush=True,
             )

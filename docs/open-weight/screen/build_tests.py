@@ -158,6 +158,71 @@ def count_python_tests(tree: Path, path: str) -> int:
     return 0
 
 
+def _python_signatures(source: str) -> dict[str, str]:
+    """Top-level functions and class methods, as name -> signature text."""
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+    found: dict[str, str] = {}
+
+    def describe(node, owner: str = "") -> None:
+        name = f"{owner}.{node.name}" if owner else node.name
+        if node.name.startswith("_") and not node.name.startswith("__init"):
+            return
+        found[name] = f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {name}({ast.unparse(node.args)})"
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            describe(node)
+        elif isinstance(node, ast.ClassDef):
+            found[node.name] = f"class {node.name}"
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    describe(item, node.name)
+    return found
+
+
+def _ts_signatures(source: str) -> dict[str, str]:
+    import re as _re
+
+    found = {}
+    for line in source.splitlines():
+        match = _re.match(r"\s*export\s+(default\s+)?(async\s+)?(function|const|class|interface|type)\s+(\w+)", line)
+        if match:
+            found[match.group(4)] = line.strip().rstrip("{").strip()
+    return found
+
+
+def interface_section(repo: Path, base: str, ref: str, oracle_test_files: list[str]) -> str:
+    """Option (a): what a thorough plan would state -- test files and public signatures."""
+    lines = ["", "## Interface (supplied with the plan for this test)", ""]
+    lines.append("Hidden acceptance tests will be run from these paths after you finish:")
+    lines += [f"- `{name}`" for name in oracle_test_files]
+    lines += ["", "Public names and signatures the change must provide (new or changed):", ""]
+    changed = git(repo, "diff", "--name-only", base, ref).split()
+    for name in changed:
+        if name.startswith(".ai/") or TEST_FILE_FOR_INTERFACE.search(name):
+            continue
+        if not name.endswith((".py", ".ts", ".tsx", ".js", ".mjs", ".cjs")):
+            continue
+        after = sh(["git", "-C", str(repo), "show", f"{ref}:{name}"]).stdout
+        before = sh(["git", "-C", str(repo), "show", f"{base}:{name}"]).stdout
+        reader = _python_signatures if name.endswith(".py") else _ts_signatures
+        new, old = reader(after), reader(before)
+        entries = [sig for key, sig in new.items() if old.get(key) != sig]
+        if entries:
+            lines.append(f"`{name}`:")
+            lines += [f"- `{sig}`" for sig in entries]
+            lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+TEST_FILE_FOR_INTERFACE = co.TEST_FILE
+
+
 def check_oracle(test: dict, repo: Path, base: str, workspace: Path) -> dict:
     spec = test["oracle"]
     ref = git(repo, "rev-parse", spec["ref"]).strip()
@@ -311,6 +376,13 @@ def build(test: dict) -> dict:
     )
     if test.get("oracle"):
         key["oracle"] = check_oracle(test, repo, base, workspace)
+        if test["job"] == "implement":
+            # Scoring option (a), chosen 2026-11-12: the hidden tests name functions, arguments
+            # and files the historical plans never spelled out, so the plan now carries them.
+            section = interface_section(repo, base, key["oracle"]["ref"], key["oracle"]["files"])
+            with (inputs / "plan.md").open("a", encoding="utf-8") as handle:
+                handle.write(section)
+            key["interface_supplied"] = True
     link_deps(workspace, test["repo"])
     KEYS.mkdir(parents=True, exist_ok=True)
     (KEYS / f"{test['id']}.json").write_text(json.dumps(key, indent=2), encoding="utf-8")

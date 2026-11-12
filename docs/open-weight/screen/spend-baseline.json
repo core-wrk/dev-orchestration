@@ -1,0 +1,11 @@
+{
+  "as_of": "2026-11-12T15:10Z",
+  "key_usage_total": 6.39533938,
+  "stage_total": 6.1017,
+  "method": "OpenRouter key counter for the stage total; Nemotron and Gemma from their ledger figures with a margin (Nemotron x1.15; Gemma includes its interrupted I1 call); Qwen is the remainder. Replace with the management-key activity breakdown when available.",
+  "models": {
+    "qwen/qwen3.8-27b": 5.5217,
+    "nvidia/nemotron-3-super-120b-a12b": 0.44,
+    "google/gemma-4-31b-it": 0.14
+  }
+}
