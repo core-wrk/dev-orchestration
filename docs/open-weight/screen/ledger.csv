@@ -81,3 +81,4 @@ time,round,model,test,role,input_tokens,cached_input_tokens,output_tokens,cost_u
 2026-11-12T21:45:51+00:00,full,qwen/qwen3.8-27b,F5-093-optional-filters,implementation_worker,92341,977472,15407,,unknown,147.1,0,ok
 2026-11-12T21:47:30+00:00,full,qwen/qwen3.8-27b,X1-088-8k,context_reader,16648,0,2828,,unknown,17.8,0,ok
 2026-11-12T21:49:25+00:00,full,qwen/qwen3.8-27b,X3-088-64k,context_reader,81225,228032,3180,,unknown,34.0,0,ok
+2026-11-12T21:52:08+00:00,full,qwen/qwen3.8-27b,X4-088-128k,context_reader,140536,1153984,8485,,unknown,80.5,0,ok
