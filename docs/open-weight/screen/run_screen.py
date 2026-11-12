@@ -85,6 +85,11 @@ ROUTES = {
 }
 
 
+# Largest reply the CLI may request, per model. DeepInfra caps Nemotron at 16,384 output
+# tokens; the CLI asks for 32,000 by default, which made routing fall back to DekaLLM.
+MAX_OUTPUT_TOKENS = {"nvidia/nemotron-3-super-120b-a12b": 16000}
+
+
 def route_for(model: str) -> str:
     return ROUTES.get(model, model + ROUTE_SUFFIX)
 ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
@@ -145,7 +150,7 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
+def make_wrapper(run_dir: Path, repo_key: str | None, max_output: int | None = None) -> Path:
     config_dir = run_dir / "claude-config"
     config_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "tmp").mkdir(exist_ok=True)
@@ -153,14 +158,15 @@ def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
     profile.write_text(sandbox_profile(run_dir, config_dir), encoding="utf-8")
     path_prefix = f"{ENGINE_BIN}:" if repo_key == "engine" else ""
     wrapper = run_dir / "claude-sandboxed"
-    wrapper.write_text(
-        "#!/bin/sh\n"
-        f'export CLAUDE_CONFIG_DIR="{config_dir}"\n'
-        f'export TMPDIR="{run_dir / "tmp"}"\n'  # Python and Node temp files stay in the run
-        f'export PATH="{path_prefix}$PATH"\n'
-        f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"\n',
-        encoding="utf-8",
-    )
+    lines = [
+        "#!/bin/sh",
+        f'export CLAUDE_CONFIG_DIR="{config_dir}"',
+        f'export TMPDIR="{run_dir / "tmp"}"',  # Python and Node temp files stay in the run
+        *([f'export CLAUDE_CODE_MAX_OUTPUT_TOKENS="{max_output}"'] if max_output else []),
+        f'export PATH="{path_prefix}$PATH"',
+        f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"',
+    ]
+    wrapper.write_text("\n".join(lines) + "\n", encoding="utf-8")
     wrapper.chmod(0o755)
     return wrapper
 
@@ -413,7 +419,7 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     run_dir = prepare_run(model_key, test_id)
     recorder = Recorder(model_key, test_id, round_name)
     repo_key = test.get("repo")
-    wrapper = make_wrapper(run_dir, repo_key)
+    wrapper = make_wrapper(run_dir, repo_key, MAX_OUTPUT_TOKENS.get(MODELS[model_key]))
     adapter = RecordingAdapter(ClaudeAdapter(binary=str(wrapper)), recorder)
     model = MODELS[model_key]
     usage_before = settled_usage()
