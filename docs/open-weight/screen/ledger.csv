@@ -71,3 +71,13 @@ time,round,model,test,role,input_tokens,cached_input_tokens,output_tokens,cost_u
 2026-11-12T20:55:31+00:00,full,qwen/qwen3.8-27b,I5-095-providers,implementation_worker,271967,6560640,92600,,unknown,684.8,0,ok
 2026-11-12T21:03:41+00:00,full,qwen/qwen3.8-27b,I6-091-contract-app,implementation_worker,151433,5290752,53659,,unknown,444.6,0,ok
 2026-11-12T21:06:03+00:00,full,qwen/qwen3.8-27b,R1-092-correct,implementation_reviewer,27981,137472,6908,,unknown,57.9,0,ok
+2026-11-12T21:12:13+00:00,full,qwen/qwen3.8-27b,R2-094-correct,implementation_reviewer,45696,882688,32593,,unknown,288.8,0,ok
+2026-11-12T21:14:38+00:00,full,qwen/qwen3.8-27b,R3-091-correct,implementation_reviewer,40736,151552,9950,,unknown,81.4,0,ok
+2026-11-12T21:21:22+00:00,full,qwen/qwen3.8-27b,R5-094-missing-tests,implementation_reviewer,136466,964608,40737,,unknown,321.7,0,ok
+2026-11-12T21:26:13+00:00,full,qwen/qwen3.8-27b,R6-093-optional-filters,implementation_reviewer,54358,385792,24735,,unknown,209.1,0,ok
+2026-11-12T21:37:33+00:00,full,qwen/qwen3.8-27b,F2-094-missing-tests,implementation_worker,108702,5967374,68498,,unknown,598.9,0,ok
+2026-11-12T21:39:41+00:00,full,qwen/qwen3.8-27b,F3-094-insert-failures,implementation_worker,45852,618112,11256,,unknown,85.8,0,ok
+2026-11-12T21:42:21+00:00,full,qwen/qwen3.8-27b,F4-095-backup-provider,implementation_worker,47730,341568,10639,,unknown,77.5,0,ok
+2026-11-12T21:45:51+00:00,full,qwen/qwen3.8-27b,F5-093-optional-filters,implementation_worker,92341,977472,15407,,unknown,147.1,0,ok
+2026-11-12T21:47:30+00:00,full,qwen/qwen3.8-27b,X1-088-8k,context_reader,16648,0,2828,,unknown,17.8,0,ok
+2026-11-12T21:49:25+00:00,full,qwen/qwen3.8-27b,X3-088-64k,context_reader,81225,228032,3180,,unknown,34.0,0,ok

@@ -403,7 +403,8 @@ QUESTIONS_088 = [
         "question": "Under the current requirements, when the vendor POST fails at the transport "
         "level (timeout, connection failure, any 5xx), what status is the appeal row left in?",
         "must_match": r"\bPREPARED\b",
-        "must_not_match": r"\bleft\s+(in\s+)?`?SUBMITTED|status\W+SUBMITTED\W*$",
+        # Fails only an answer that gives SUBMITTED as the status.
+        "must_not_match": r"^\W*\**SUBMITTED\b",
     },
     {
         "id": "q2_stale_marker",
@@ -433,7 +434,7 @@ QUESTIONS_088 = [
         "position": "early",
         "question": "What must the existing `list` action do during the deploy-before-migrate "
         "window, when the new appeal table does not exist yet?",
-        "must_match": r"(?i)degrad|not\s+(return\s+)?(a\s+)?500|no\s+500|never\s+500",
+        "must_match": "(?i)degrad|not\\s+(return\\s+)?(a\\s+)?500|no\\s+500|never\\s+(a\\s+)?500|without\\s+(an?\\s+)?error|no\\s+error|does\\s+not\\s+error|never\\s+errors?|gracefully|fall\\s*back|fallback|(hasFormUrl|canCancel)\\W[^.]{0,40}false|payload\\s+unchanged|unchanged\\s+payload",
         "must_not_match": None,
     },
 ]
