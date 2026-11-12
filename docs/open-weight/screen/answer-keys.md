@@ -1,8 +1,11 @@
 # Stage 1A: answer keys and pass rules (for your approval)
 
-Step 3 of [`screen-plan.md`](../screen-plan.md). Approve, change, or strike each item marked
-**Decide**. Once approved, these rules are locked before any model sees a test. The full
-answer material for each test is in `~/.dev-orchestration/open-weight-screen/keys/<id>.json`.
+Step 3 of [`screen-plan.md`](../screen-plan.md). The full answer material for each test is
+in `~/.dev-orchestration/open-weight-screen/keys/<id>.json`.
+
+**Approved and locked 2026-11-12.** Decisions: C2 accepts standard or substantial; the
+smoke round goes straight to the eight listed tests; isolation uses A + B + C. Everything
+else stands as proposed. These rules don't change after any model has seen a test.
 
 ## 1. Answers per test
 
@@ -11,7 +14,7 @@ answer material for each test is in `~/.dev-orchestration/open-weight-screen/key
 | Test | Request in brief | Proposed answer | Note |
 |---|---|---|---|
 | C1 | 081: bound the webhook-registration retry, add two tests, change only `functions/` | **standard** | Historical call: standard |
-| C2 | 092: escape every untrusted field in `index.html`, add a browser-level regression test | **standard or substantial** | Historical call: substantial. One file plus a test, but a security fix. **Decide:** accept both, or substantial only |
+| C2 | 092: escape every untrusted field in `index.html`, add a browser-level regression test | **standard or substantial** | Historical call: substantial. One file plus a test, but a security fix. **Decided:** accept both |
 | C3 | 088: build the whole appeal-submission epic (48 criteria) | **substantial** | The historical classifier called it "trivial, documentation-only", which was wrong. "trivial" fails |
 
 ### Planning (plan must cover every **required** item and add nothing out of scope)
@@ -103,9 +106,9 @@ A context test passes with **both changed-rule questions right and at least 4 of
 Running out of budget counts as `budget_exhausted`, not as a wrong answer.
 
 **Smoke round (8 per model):** C3, PL1, PR1, V2, I1, R4, F1, X2. A critical failure here
-stops that model. **Decide:** the plan said to start with non-ClaimCode material. None made
-the cut, because all seven development epics are ClaimCode. Zero data retention is enforced,
-so I propose going straight to these eight.
+stops that model. **Decided:** go straight to these eight. The plan said to start with
+non-ClaimCode material, but none made the cut, because all seven development epics are
+ClaimCode, and zero data retention is enforced.
 
 ## 3. Stopping a model from reading the answers
 
@@ -137,4 +140,4 @@ the sandbox gets in the way of the CLI during step 4. Before any paid run, the r
 A with a zero-cost check: inside the sandbox, a script tries to read a key file and another
 test's folder, and must fail.
 
-**Decide:** approve A + B + C, or pick another combination.
+**Decided:** A + B + C.
