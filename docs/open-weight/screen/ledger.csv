@@ -24,3 +24,13 @@ time,round,model,test,role,input_tokens,cached_input_tokens,output_tokens,cost_u
 2026-11-12T12:35:38+00:00,smoke,google/gemma-4-31b-it,PR1-094-flawed-plan,plan_reviewer,7119,5632,1469,0.003138,openrouter_list_price_estimate,21.1,0,ok
 2026-11-12T12:37:27+00:00,smoke,google/gemma-4-31b-it,V2-094-broken,verifier,40666,0,7187,0.011008,openrouter_list_price_estimate,108.2,0,ok
 2026-11-12T12:40:37+00:00,smoke,google/gemma-4-31b-it,V2-094-broken,verifier,14368,27904,4619,0.010302,openrouter_list_price_estimate,190.7,0,ok
+2026-11-12T12:59:14+00:00,full,qwen/qwen3.8-27b,C1-081-webhook-fix,classifier,18729,0,827,0.00436,openrouter_list_price_estimate,12.1,0,ok
+2026-11-12T12:59:50+00:00,full,qwen/qwen3.8-27b,C2-092-safe-rendering,classifier,38954,11968,3019,0.011953,openrouter_list_price_estimate,36.5,0,ok
+2026-11-12T13:01:01+00:00,full,qwen/qwen3.8-27b,PL2-081-webhook-fix,planner,27430,23904,4629,0.01369,openrouter_list_price_estimate,69.5,0,ok
+2026-11-12T13:06:05+00:00,full,qwen/qwen3.8-27b,PR2-094-clean-plan,plan_reviewer,31967,141168,16518,0.04106,openrouter_list_price_estimate,304.0,0,ok
+2026-11-12T13:07:06+00:00,full,qwen/qwen3.8-27b,V1-092-finished,verifier,33071,149056,8307,0.026126,openrouter_list_price_estimate,60.3,0,ok
+2026-11-12T13:19:28+00:00,full,qwen/qwen3.8-27b,I2-094-safe-claiming,implementation_worker,77538,3856704,77526,0.301618,openrouter_list_price_estimate,741.9,0,ok
+2026-11-12T13:38:56+00:00,full,qwen/qwen3.8-27b,I3-093-policy-captures,implementation_worker,362226,14803648,155975,0.901924,openrouter_list_price_estimate,1167.1,0,ok
+2026-11-12T14:08:56+00:00,full,qwen/qwen3.8-27b,I4-093-whole-document,implementation_worker,,,,,,,,timeout
+2026-11-12T14:23:54+00:00,full,qwen/qwen3.8-27b,I4-093-whole-document,implementation_worker,231007,9102592,124686,0.609784,openrouter_list_price_estimate,897.9,0,ok
+2026-11-12T14:53:55+00:00,full,qwen/qwen3.8-27b,I5-095-providers,implementation_worker,,,,,,,,timeout
