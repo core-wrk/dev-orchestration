@@ -93,10 +93,13 @@ MAX_OUTPUT_TOKENS = {"nvidia/nemotron-3-super-120b-a12b": 16000}
 def route_for(model: str) -> str:
     return ROUTES.get(model, model + ROUTE_SUFFIX)
 ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
-LIMIT_STAGE_USD = 15.0
+LIMIT_STAGE_USD = 18.0  # raised from 15 on 2026-11-12 (user chose option a)
 LIMIT_MODEL_USD = 5.0
 # Raised for Qwen on 2026-11-12 (user decision) so it can finish the full round.
-LIMIT_MODEL_OVERRIDES = {"qwen/qwen3.8-27b": 10.0}
+LIMIT_MODEL_OVERRIDES = {
+    "qwen/qwen3.8-27b": 11.0,  # 10 -> 11 for the repeat runs (option a)
+    "nvidia/nemotron-3-super-120b-a12b": 6.0,  # 5 -> 6 for the re-runs (option a)
+}
 LIMIT_TEST_USD = 0.60
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1

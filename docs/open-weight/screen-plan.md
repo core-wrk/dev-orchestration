@@ -19,7 +19,7 @@ models and a recommended mix of models for Stage 1B, at no more than $15 of Open
 
 | Limit | Amount |
 |---|---|
-| Whole stage | $15 |
+| Whole stage | $18 (raised from $15 on 2026-11-12) |
 | Per model | $5 |
 | Per test | $0.60 |
 | Retries per test | 1 |
