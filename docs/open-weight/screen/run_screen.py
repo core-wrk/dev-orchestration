@@ -437,10 +437,15 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     except AgentTimeoutError as exc:
         # A model that runs out of time is a result, not an infrastructure fault: no retry.
         status, error = "timeout", str(exc)
+    except stages.FindingIdentityAmbiguity as exc:
+        # dev-orch stops a real run here: the model gave two findings the same ID.
+        status, error = "invalid_output", str(exc)
     except (AgentInvocationError, PromptBudgetError) as exc:
         status, error = (
             ("timeout", str(exc)) if "timeout" in str(exc) else ("provider_error", str(exc))
         )
+    except Exception as exc:  # noqa: BLE001 - one bad test must not stop the batch
+        status, error = "runner_error", f"{type(exc).__name__}: {exc}"
     seconds = round(time.monotonic() - started, 1)
     usage_after = settled_usage()
     counter_cost = (

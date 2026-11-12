@@ -53,3 +53,6 @@ time,round,model,test,role,input_tokens,cached_input_tokens,output_tokens,cost_u
 2026-11-12T19:30:27+00:00,full,nvidia/nemotron-3-super-120b-a12b,R3-091-correct,implementation_reviewer,0,0,0,,unknown,1.6,1,error
 2026-11-12T19:31:31+00:00,full,nvidia/nemotron-3-super-120b-a12b,R3-091-correct,implementation_reviewer,0,0,0,,unknown,1.2,1,error
 2026-11-12T19:32:14+00:00,full,nvidia/nemotron-3-super-120b-a12b,R5-094-missing-tests,implementation_reviewer,0,0,0,,unknown,0.9,1,error
+2026-11-12T19:35:07+00:00,full,nvidia/nemotron-3-super-120b-a12b,R3-091-correct,implementation_reviewer,21672,0,4894,,unknown,42.9,0,ok
+2026-11-12T19:36:36+00:00,full,nvidia/nemotron-3-super-120b-a12b,R5-094-missing-tests,implementation_reviewer,9455,0,4911,,unknown,47.3,0,ok
+2026-11-12T19:38:32+00:00,full,nvidia/nemotron-3-super-120b-a12b,R6-093-optional-filters,implementation_reviewer,49156,0,8429,,unknown,74.3,0,ok
