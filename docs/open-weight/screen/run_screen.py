@@ -77,6 +77,16 @@ MODELS = {
 # Lowest-price zero-retention server per request (OpenRouter ":floor"); default routing
 # spread calls across servers whose cached-token prices differ up to 55-fold.
 ROUTE_SUFFIX = ":floor"
+# Server choice per model, set as OpenRouter presets on 2026-11-12 (cost/speed balance):
+# Qwen -> Modal then DekaLLM; Nemotron -> DeepInfra only; both zero-retention, no fallback.
+ROUTES = {
+    "qwen/qwen3.8-27b": "@preset/screen-qwen",
+    "nvidia/nemotron-3-super-120b-a12b": "@preset/screen-nemotron",
+}
+
+
+def route_for(model: str) -> str:
+    return ROUTES.get(model, model + ROUTE_SUFFIX)
 ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
 LIMIT_STAGE_USD = 15.0
 LIMIT_MODEL_USD = 5.0
@@ -476,7 +486,7 @@ def run_role(test: dict, run_dir: Path, adapter, model: str, recorder: Recorder)
     inputs = run_dir / "inputs"
     ctx = project_context(workspace)
     roles = {
-        role: RoleConfig(adapter="claude", model=model + ROUTE_SUFFIX, endpoint=ENDPOINT,
+        role: RoleConfig(adapter="claude", model=route_for(model), endpoint=ENDPOINT,
                          timeout_seconds=TEST_TIMEOUT_SECONDS)
         for role in ROLES
     }  # fmt: skip
@@ -582,7 +592,7 @@ def run_context(run_dir: Path, adapter, model: str) -> object:
         role="context_reader",
         prompt=question_text,
         cwd=workspace,
-        model_alias=model + ROUTE_SUFFIX,
+        model_alias=route_for(model),
         allowed_tools=list(READ_ONLY_TOOLS),
         timeout_seconds=TEST_TIMEOUT_SECONDS,
         endpoint=ENDPOINT,
