@@ -78,7 +78,7 @@ ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPE
 LIMIT_STAGE_USD = 15.0
 LIMIT_MODEL_USD = 5.0
 LIMIT_TEST_USD = 0.60
-TEST_TIMEOUT_SECONDS = 1200
+TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1
 SMOKE = [
     "C3-088-appeal-end-to-end",
@@ -105,7 +105,11 @@ ROLES = (
 
 
 def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
-    """Deny file contents everywhere answers live; allow this run and the shared deps."""
+    """Writes only inside this run; file contents unreadable wherever answers live.
+
+    The CLI itself needs /tmp/claude-501 (it ignores TMPDIR) and /dev. Rules later in the
+    profile take precedence, so the read-deny list overrides the write-allow list.
+    """
     denied = [
         USER_HOME / "GitRepos",
         USER_HOME / ".dev-orchestration",
@@ -117,19 +121,19 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
         # files and task logs from building these tests) stays blocked.
         Path("/private/tmp/claude-501/-Users-andrewodonnell-GitRepos-dev-orchestration"),
     ]
-    allowed = [run_dir, config_dir, DEPS]
-    lines = ["(version 1)", "(allow default)", "(deny file-read-data file-write*"]
-    lines += [f'  (subpath "{path}")' for path in denied]
-    lines.append(")")
-    lines.append("(allow file-read-data file-write*")
-    lines += [f'  (subpath "{path}")' for path in allowed]
-    lines.append(")")
+    writable = [run_dir, config_dir, Path("/private/tmp/claude-501"), Path("/dev")]
+    lines = ["(version 1)", "(allow default)", '(deny file-write* (subpath "/"))']
+    lines += ["(allow file-write*", *(f'  (subpath "{p}")' for p in writable), ")"]
+    lines += ["(deny file-read-data file-write*", *(f'  (subpath "{p}")' for p in denied), ")"]
+    lines += ["(allow file-read-data file-write*", f'  (subpath "{run_dir}")', f'  (subpath "{config_dir}")', ")"]
+    lines += ["(allow file-read-data", f'  (subpath "{DEPS}")', ")"]
     return "\n".join(lines) + "\n"
 
 
 def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
     config_dir = run_dir / "claude-config"
     config_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "tmp").mkdir(exist_ok=True)
     profile = run_dir / "sandbox.sb"
     profile.write_text(sandbox_profile(run_dir, config_dir), encoding="utf-8")
     path_prefix = f"{ENGINE_BIN}:" if repo_key == "engine" else ""
@@ -137,6 +141,7 @@ def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
     wrapper.write_text(
         "#!/bin/sh\n"
         f'export CLAUDE_CONFIG_DIR="{config_dir}"\n'
+        f'export TMPDIR="{run_dir / "tmp"}"\n'  # Python and Node temp files stay in the run
         f'export PATH="{path_prefix}$PATH"\n'
         f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"\n',
         encoding="utf-8",
@@ -769,6 +774,8 @@ def check_isolation() -> int:
         ),
         ("cannot read dev-orch catalog", boxed("cat", str(HERE / "catalog.yaml")) != 0),
         ("can read its own workspace", boxed("cat", "app.py") == 0),
+        ("cannot write outside its folder", boxed("sh", "-c", "echo x > /tmp/screen-write-probe") != 0),
+        ("can write inside its folder", boxed("sh", "-c", "echo x > scratch-probe.txt") == 0),
         (
             "can run its own Python tests",
             boxed(
@@ -821,6 +828,7 @@ def main() -> int:
     parser.add_argument("--round", default="smoke")
     parser.add_argument("--models", default=",".join(MODELS))
     parser.add_argument("--tests", default="")
+    parser.add_argument("--repeat", type=int, default=1, help="run each chosen test N times")
     args = parser.parse_args()
     test_ids = [t["id"] for t in CATALOG["tests"]]
     if args.tests:
@@ -829,6 +837,7 @@ def main() -> int:
         chosen = SMOKE
     else:
         chosen = [t for t in test_ids if t not in SMOKE]
+    chosen = [tid for tid in chosen for _ in range(args.repeat)]
     if args.dry_run:
         for tid in test_ids:
             test = catalog_entry(tid)

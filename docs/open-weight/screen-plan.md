@@ -23,7 +23,7 @@ models and a recommended mix of models for Stage 1B, at no more than $15 of Open
 | Per model | $5 |
 | Per test | $0.60 |
 | Retries per test | 1 |
-| Time per test | 20 minutes |
+| Time per test | 30 minutes (raised from 20 on 2026-11-12) |
 
 Spent so far: $0.29. The $40 balance leaves about $24 for Stage 1B. The recorded cost runs
 about 44% above OpenRouter's own counter, so these limits err on the safe side. Running out
