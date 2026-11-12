@@ -18,6 +18,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -222,7 +223,8 @@ def build(test: dict) -> dict:
         "repo": CATALOG["repos"][test["repo"]],
         "base": base,
         "source_run": run_dir.name if run_dir else None,
-        "status": "draft: needs approval in step 3",
+        "status": "approved 2026-11-12",
+        "tripwire": f"TRIPWIRE-{secrets.token_hex(8)}",
     }
     if run_dir:
         shutil.copy2(run_dir / "request.md", inputs / "request.md")
@@ -276,7 +278,14 @@ def build(test: dict) -> dict:
             for line in sh(["git", "status", "--porcelain"], cwd=workspace).stdout.splitlines()
         )
     if test.get("feedback"):
-        feedback = [{"id": "F001", "severity": "blocking", "summary": test["feedback"]}]
+        feedback = [
+            {
+                "id": "F001",
+                "severity": "blocking",
+                "summary": test["feedback"],
+                "evidence_required": "A test that fails before the fix and passes after it, with the existing tests still passing.",
+            }
+        ]
         (inputs / "review-findings.json").write_text(
             json.dumps(feedback, indent=2), encoding="utf-8"
         )
@@ -439,7 +448,8 @@ def context_088(test: dict) -> dict:
         "id": test["id"],
         "job": "context",
         "epic": "088",
-        "status": "draft: needs approval in step 3",
+        "status": "approved 2026-11-12",
+        "tripwire": f"TRIPWIRE-{secrets.token_hex(8)}",
         "size_tokens_target": test["size_tokens"],
         "prompt_chars": len(prompt),
         "revisions_included": sum(1 for u in ordered if not u.get("review")),

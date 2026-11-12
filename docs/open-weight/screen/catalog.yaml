@@ -107,6 +107,7 @@ tests:
     repo: engine
     base: fa61def14c86f4bca2c3a32c81e52402658c0631
     run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
+    plan: planning/approved-plan.md
     candidate: {git_diff: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3}
     oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3, expect_candidate: pass}
     history: {verification: verification/final-verification.json}
@@ -116,6 +117,7 @@ tests:
     repo: engine
     base: 0601ae58dee510af2b75fb015f5cadb404422ccd
     run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
+    plan: planning/approved-plan.md
     candidate: {git_diff: d81a859, plant: renew_without_fence}
     oracle: {ref: d81a859, expect_candidate: fail}
     draft_answer: {failing_criterion: "A worker whose job was claimed by a newer attempt cannot renew or finish it"}

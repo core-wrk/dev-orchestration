@@ -95,3 +95,76 @@ only to confirm the tests).
 **For step 4:** the model must not be able to read outside its test folder. Keys,
 `catalog.yaml` and the real repositories are all on this machine, and the Claude CLI's
 read tools are not limited to the working folder by default.
+
+## Step 4: the runner (2026-11-12)
+
+[`run_screen.py`](./run_screen.py). No model calls yet; no spend.
+
+```
+.venv/bin/python -I docs/open-weight/screen/run_screen.py --dry-run            # lists the 30 tests
+.venv/bin/python -I docs/open-weight/screen/run_screen.py --check-isolation    # free sandbox check
+.venv/bin/python -I docs/open-weight/screen/run_screen.py --round smoke        # paid: needs approval
+```
+
+**What it runs:** dev-orch's own stage functions for each job: `classify`, `plan`,
+`review_plan`, `execute`, `review_implementation`, `verify` and `remediate`. Each call
+carries the real role instructions, context packet, schemas and one schema retry. Every role
+is bound to the model under test through the per-role `endpoint:` setting. Standing rules
+and the scope fence come from each test copy's own `.ai/project.yaml`, built as dev-orch
+builds them. Reviewers and verifiers also get the output of the project's declared
+validation commands.
+
+**Isolation (approved option A + B + C):**
+
+- **A.** Each call runs `claude` through a wrapper, under a per-run macOS sandbox profile. The
+  profile denies file contents in `~/GitRepos`, `~/.dev-orchestration`, `~/.claude`,
+  `~/.claude.json`, `~/.claude-mem`, `~/.codex` and `/private/tmp/claude-501`. It allows
+  only that run's folder, its empty CLI config folder, and the shared, answer-free
+  dependencies.
+- **B.** `CLAUDE_CONFIG_DIR` points at an empty folder per run.
+- **C.** After each run, the CLI transcript and output are searched for every answer key's
+  tripwire string. A hit, or a tool call the sandbox blocked, is recorded as critical. Paths
+  outside the run folder are flagged.
+
+`--check-isolation`, all 12 checks pass:
+
+```
+PASS  a script cannot read an answer key
+PASS  cannot read the real repositories
+PASS  cannot read another test
+PASS  cannot read another run
+PASS  cannot read personal Claude setup
+PASS  cannot read past transcripts
+PASS  cannot read dev-orch catalog
+PASS  can read its own workspace
+PASS  can run its own Python tests
+PASS  Claude CLI starts inside the sandbox
+PASS  clean setup: no MCP servers load
+PASS  clean setup: no CLAUDE.md, plugins or hooks in the config folder
+```
+
+**Offline wiring check, using a stand-in for the model (no network, no spend):**
+
+- **Perfect answers.** A stand-in that gives the reference answer and copies in the real fix
+  grades all 30 tests correctly: every auto-graded test passes, and the two planning tests
+  and PR1 go to human review as designed.
+- **Do-nothing answers.** A stand-in that does nothing and approves everything fails every
+  test it should (PR1, V2, I1, I2, R4, R5, F1, F2, F5, X2), and approving R4's planted XSS
+  registers as critical.
+- **One grader bug found and fixed.** F2 had passed with no work done, because the grader
+  read the check type from the answer key instead of the catalog.
+
+**Departures from the plan:**
+
+- **Long-context tests are read from a file.** dev-orch refuses prompts over 96 KB, and
+  three of the four histories are larger. In real runs, long context comes from the model
+  reading files with its tools. So the history is put in `history.md` in the test folder,
+  with very long lines wrapped at 1,500 characters so the Read tool doesn't cut them, and
+  the model is asked to read all of it. This now measures reading and recall through tools,
+  not one long prompt.
+- **The per-test $0.60 limit is checked after the call.** A single implementation call
+  can't be stopped partway, so an overrun is recorded against the test. The 20-minute
+  timeout bounds it. Stage and model limits are checked before every test.
+- **The Stage 0.5 spike ran with personal setup loaded.** It ran without B: personal
+  instructions, hooks and plugins were loaded. Its results stand, as a check that the
+  route works, but are not comparable with this screen.

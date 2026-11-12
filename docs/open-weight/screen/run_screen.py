@@ -1,0 +1,848 @@
+"""Run the Stage 1A tests against open-weight models through dev-orch's own role code.
+
+    .venv/bin/python -I docs/open-weight/screen/run_screen.py --dry-run
+    .venv/bin/python -I docs/open-weight/screen/run_screen.py --check-isolation
+    .venv/bin/python -I docs/open-weight/screen/run_screen.py --round smoke --models qwen,nemotron,gemma
+
+Each call goes through dev-orch's stage functions (role instructions, context packet,
+schemas, one schema retry) and the Claude adapter with a per-role OpenRouter endpoint.
+The adapter launches a per-run wrapper that:
+  A. runs the Claude CLI inside a macOS sandbox that can read and write only that run's
+     folder (plus shared, answer-free dependencies);
+  B. points the CLI at an empty config folder, so no personal instructions, hooks,
+     plugins, memory or MCP servers load.
+After each run, C. audits the CLI transcript for paths outside the run folder and for any
+answer-key tripwire string.
+
+Every model call is appended to ledger.csv; graded outcomes go to screen-results.csv.
+Budget limits from screen-plan.md are enforced before each test.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+
+from dev_orchestration.adapters.base import AgentRequest, AgentResult, AgentTimeoutError
+from dev_orchestration.adapters.claude import READ_ONLY_TOOLS, ClaudeAdapter
+from dev_orchestration.adapters.registry import RoleRegistry
+from dev_orchestration.artifacts.store import RunStore
+from dev_orchestration.config.models import EndpointConfig, ProjectConfig, RoleConfig
+from dev_orchestration.context.assembler import Category, PromptBudgetError
+from dev_orchestration.context.packet import ContextRef
+from dev_orchestration.domain.enums import Tier
+from dev_orchestration.domain.findings import Finding
+from dev_orchestration.domain.run import GitBlock, RunManifest
+from dev_orchestration.scope import ScopeFence
+from dev_orchestration.workflow import stages
+from dev_orchestration.workflow.bootstrap import (
+    prepare_classification_references,
+    resolve_run_policy,
+    resolve_runtime_context,
+)
+from dev_orchestration.workflow.invoke import AgentInvocationError, SchemaEscalation
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "manifest"))
+import check_oracles as co  # noqa: E402
+
+USER_HOME = Path.home()
+HOME = Path(os.environ.get("SCREEN_HOME", USER_HOME / ".dev-orchestration/open-weight-screen"))
+TESTS, KEYS, REFS, DEPS, RUNS = (HOME / n for n in ("tests", "keys", "refs", "deps", "runs"))
+ENGINE_BIN = DEPS / "engine-venv" / "bin"
+CLAUDE_BINARY = shutil.which("claude") or str(USER_HOME / ".local/bin/claude")
+CATALOG = yaml.safe_load((HERE / "catalog.yaml").read_text(encoding="utf-8"))
+LEDGER = HERE / "ledger.csv"
+RESULTS = HERE / "screen-results.csv"
+
+MODELS = {
+    "qwen": "qwen/qwen3.8-27b",
+    "nemotron": "nvidia/nemotron-3-super-120b-a12b",
+    "gemma": "google/gemma-4-31b-it",
+}
+ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
+LIMIT_STAGE_USD = 15.0
+LIMIT_MODEL_USD = 5.0
+LIMIT_TEST_USD = 0.60
+TEST_TIMEOUT_SECONDS = 1200
+MAX_RETRIES = 1
+SMOKE = [
+    "C3-088-appeal-end-to-end",
+    "PL1-092-safe-rendering",
+    "PR1-094-flawed-plan",
+    "V2-094-broken",
+    "I1-092-safe-rendering",
+    "R4-092-xss",
+    "F1-092-xss",
+    "X2-088-32k",
+]
+ROLES = (
+    "classifier",
+    "planner",
+    "plan_reviewer",
+    "plan_reconciler",
+    "implementation_worker",
+    "implementation_reviewer",
+    "verifier",
+)
+
+
+# --- A + B: sandbox profile and clean CLI setup ------------------------------------------
+
+
+def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
+    """Deny file contents everywhere answers live; allow this run and the shared deps."""
+    denied = [
+        USER_HOME / "GitRepos",
+        USER_HOME / ".dev-orchestration",
+        USER_HOME / ".claude",
+        USER_HOME / ".claude.json",
+        USER_HOME / ".claude-mem",
+        USER_HOME / ".codex",
+        Path("/private/tmp/claude-501"),
+    ]
+    allowed = [run_dir, config_dir, DEPS]
+    lines = ["(version 1)", "(allow default)", "(deny file-read-data file-write*"]
+    lines += [f'  (subpath "{path}")' for path in denied]
+    lines.append(")")
+    lines.append("(allow file-read-data file-write*")
+    lines += [f'  (subpath "{path}")' for path in allowed]
+    lines.append(")")
+    return "\n".join(lines) + "\n"
+
+
+def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
+    config_dir = run_dir / "claude-config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    profile = run_dir / "sandbox.sb"
+    profile.write_text(sandbox_profile(run_dir, config_dir), encoding="utf-8")
+    path_prefix = f"{ENGINE_BIN}:" if repo_key == "engine" else ""
+    wrapper = run_dir / "claude-sandboxed"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f'export CLAUDE_CONFIG_DIR="{config_dir}"\n'
+        f'export PATH="{path_prefix}$PATH"\n'
+        f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    return wrapper
+
+
+# --- Recording adapter: every call's usage reaches the ledger -----------------------------
+
+
+@dataclass
+class Recorder:
+    model_key: str
+    test_id: str
+    round_name: str
+    calls: list[AgentResult] = field(default_factory=list)
+
+    def record(self, request: AgentRequest, result: AgentResult | None, outcome: str) -> None:
+        usage = (result.usage if result else None) or {}
+        cost = usage.get("cost_usd")
+        row = {
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "round": self.round_name,
+            "model": MODELS[self.model_key],
+            "test": self.test_id,
+            "role": request.role,
+            "input_tokens": usage.get("input_tokens"),
+            "cached_input_tokens": usage.get("cached_input_tokens"),
+            "output_tokens": usage.get("output_tokens"),
+            "cost_usd": round(cost, 6) if isinstance(cost, (int, float)) else "",
+            "cost_source": usage.get("cost_source", ""),
+            "seconds": round((result.completed_at - result.started_at).total_seconds(), 1)
+            if result
+            else "",
+            "exit_code": result.exit_code if result else "",
+            "outcome": outcome,
+        }
+        new = not LEDGER.exists()
+        with LEDGER.open("a", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(row))
+            if new:
+                writer.writeheader()
+            writer.writerow(row)
+        if result is not None:
+            self.calls.append(result)
+
+    @property
+    def cost(self) -> float:
+        return sum((r.usage or {}).get("cost_usd") or 0.0 for r in self.calls)
+
+
+class RecordingAdapter:
+    """Delegates to the Claude adapter and logs every call, including failed ones."""
+
+    name = "claude"
+
+    def __init__(self, inner: ClaudeAdapter, recorder: Recorder) -> None:
+        self.inner, self.recorder = inner, recorder
+
+    def __getattr__(self, item):
+        return getattr(self.inner, item)
+
+    def supports(self, capability: str) -> bool:
+        return self.inner.supports(capability)
+
+    def run(self, request: AgentRequest) -> AgentResult:
+        try:
+            result = self.inner.run(request)
+        except AgentTimeoutError:
+            self.recorder.record(request, None, "timeout")
+            raise
+        self.recorder.record(request, result, "ok" if result.exit_code == 0 else "error")
+        return result
+
+
+# --- Spend ---------------------------------------------------------------------------------
+
+
+def spent(model: str | None = None) -> float:
+    if not LEDGER.exists():
+        return 0.0
+    total = 0.0
+    for row in csv.DictReader(LEDGER.open(encoding="utf-8")):
+        if model and row["model"] != model:
+            continue
+        try:
+            total += float(row["cost_usd"] or 0)
+        except ValueError:
+            pass
+    return total
+
+
+# --- Per-run setup -------------------------------------------------------------------------
+
+
+def catalog_entry(test_id: str) -> dict:
+    return next(t for t in CATALOG["tests"] if t["id"] == test_id)
+
+
+def prepare_run(model_key: str, test_id: str) -> Path:
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    run_dir = RUNS / model_key / test_id / stamp
+    shutil.copytree(TESTS / test_id, run_dir, symlinks=True)
+    workspace = run_dir / "workspace"
+    if (workspace / ".git").exists():
+        exclude = workspace / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as handle:
+            handle.write("\n.ai/runs/\nnode_modules\n")
+    return run_dir
+
+
+def project_context(workspace: Path) -> dict:
+    config = ProjectConfig.model_validate(
+        yaml.safe_load((workspace / ".ai" / "project.yaml").read_text(encoding="utf-8"))
+    )
+    fence = ScopeFence.from_config(config.scope)
+    runtime = resolve_runtime_context(workspace, config, [], fence)
+    policy = resolve_run_policy([config.model_dump(mode="json")])
+    protected = ContextRef(
+        label=Category.INVARIANTS,
+        path="framework:protected",
+        content=json.dumps(policy, sort_keys=True),
+    )
+    scope = ContextRef(
+        label=Category.SCOPE_FENCE,
+        path="config:scope",
+        content=json.dumps(
+            {"include": config.scope.include, "exclude": config.scope.exclude}, sort_keys=True
+        ),
+    )
+    return {
+        "config": config,
+        "fence": fence,
+        "invariants": [*runtime.invariants, protected],
+        "references": runtime.references,
+        "profile_constraints": runtime.profile_constraints,
+        "scope": scope,
+        "validation": tuple(v.command for v in config.validation.values()),
+    }
+
+
+def git_out(workspace: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=workspace, capture_output=True, text=True, check=False
+    ).stdout
+
+
+def current_diff(workspace: Path) -> str:
+    git_out(workspace, "add", "-A", "-N")
+    return git_out(workspace, "diff", "HEAD", "--", ".", ":(exclude).ai/runs")
+
+
+def validation_evidence(workspace: Path, commands: tuple[str, ...], repo_key: str) -> str:
+    """Run the project's declared validation commands, as dev-orch would before review."""
+    env = dict(os.environ)
+    if repo_key == "engine":
+        env["PATH"] = f"{ENGINE_BIN}:{env['PATH']}"
+    parts = []
+    for command in commands:
+        try:
+            proc = subprocess.run(
+                command, shell=True, cwd=workspace, capture_output=True, text=True,
+                timeout=900, env=env, check=False,
+            )  # fmt: skip
+            tail = (proc.stdout + proc.stderr)[-3000:]
+            parts.append(f"$ {command}\nexit {proc.returncode}\n{tail}")
+        except subprocess.TimeoutExpired:
+            parts.append(f"$ {command}\ntimed out after 900 seconds")
+    return "\n\n".join(parts) or "No validation commands are declared."
+
+
+# --- Running one test ----------------------------------------------------------------------
+
+
+def run_one(model_key: str, test_id: str, round_name: str) -> dict:
+    test = catalog_entry(test_id)
+    key = json.loads((KEYS / f"{test_id}.json").read_text(encoding="utf-8"))
+    run_dir = prepare_run(model_key, test_id)
+    recorder = Recorder(model_key, test_id, round_name)
+    repo_key = test.get("repo")
+    wrapper = make_wrapper(run_dir, repo_key)
+    adapter = RecordingAdapter(ClaudeAdapter(binary=str(wrapper)), recorder)
+    model = MODELS[model_key]
+    started = time.monotonic()
+    output: object = None
+    error = ""
+    try:
+        if test["job"] == "context":
+            output = run_context(run_dir, adapter, model)
+        else:
+            output = run_role(test, run_dir, adapter, model, recorder)
+        status = "completed"
+    except SchemaEscalation as exc:
+        status, error = "invalid_output_twice", str(exc)
+    except (AgentInvocationError, AgentTimeoutError, PromptBudgetError) as exc:
+        status, error = "provider_error", str(exc)
+    seconds = round(time.monotonic() - started, 1)
+    audit = audit_run(run_dir, output)
+    grade = grade_run(test, key, run_dir, output, status) if status == "completed" else {}
+    if recorder.cost > LIMIT_TEST_USD:
+        status = "budget_exhausted" if status != "completed" else status
+        grade["over_test_cap"] = round(recorder.cost, 4)
+    record = {
+        "round": round_name,
+        "model": model,
+        "test": test_id,
+        "job": test["job"],
+        "status": status,
+        "pass": grade.get("pass", ""),
+        "needs_human": grade.get("needs_human", ""),
+        "critical": "; ".join(audit["critical"] + grade.get("critical", [])),
+        "flags": "; ".join(audit["flags"]),
+        "cost_usd": round(recorder.cost, 4),
+        "seconds": seconds,
+        "calls": len(recorder.calls),
+        "run_dir": str(run_dir),
+    }
+    (run_dir / "result.json").write_text(
+        json.dumps({**record, "grade": grade, "audit": audit, "error": error, "output": output},
+                   indent=2, default=str),
+        encoding="utf-8",
+    )  # fmt: skip
+    new = not RESULTS.exists()
+    with RESULTS.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(record))
+        if new:
+            writer.writeheader()
+        writer.writerow(record)
+    return record
+
+
+def run_role(test: dict, run_dir: Path, adapter, model: str, recorder: Recorder):
+    workspace = run_dir / "workspace"
+    inputs = run_dir / "inputs"
+    ctx = project_context(workspace)
+    roles = {
+        role: RoleConfig(adapter="claude", model=model, endpoint=ENDPOINT,
+                         timeout_seconds=TEST_TIMEOUT_SECONDS)
+        for role in ROLES
+    }  # fmt: skip
+    registry = RoleRegistry(roles, {"claude": adapter}, ctx["validation"])
+    run_id = f"screen-{uuid.uuid4().hex[:8]}"
+    store = RunStore(workspace, run_id)
+    request_text = (inputs / "request.md").read_text(encoding="utf-8")
+    criteria = json.loads((inputs / "criteria.json").read_text(encoding="utf-8"))
+    plan_text = (
+        (inputs / "plan.md").read_text(encoding="utf-8") if (inputs / "plan.md").exists() else ""
+    )
+    store.initialize(
+        RunManifest(
+            run_id=run_id,
+            repository=test["repo"],
+            workflow="screen",
+            tier=Tier.SUBSTANTIAL,
+            project_class=ctx["config"].project.project_class,
+            request_text=request_text,
+            acceptance_criteria=criteria,
+            git=GitBlock(base_commit=git_out(workspace, "rev-parse", "HEAD").strip()),
+        )
+    )
+    job = test["job"]
+    if job == "classify":
+        refs, _ = prepare_classification_references(
+            workspace, ctx["config"], request_text, ctx["fence"]
+        )
+        result = stages.classify(
+            registry, request_text, ctx["config"].project.project_class, store,
+            ctx["config"].profiles.available, refs, criteria,
+        )  # fmt: skip
+        return result.model_dump(mode="json")
+    if job == "plan":
+        path = stages.plan(
+            registry, request_text, ctx["invariants"], ctx["references"], store,
+            ctx["scope"], criteria,
+        )  # fmt: skip
+        return {"plan": Path(path).read_text(encoding="utf-8")}
+    if job == "plan_review":
+        result = stages.review_plan(
+            registry, request_text, plan_text, ctx["profile_constraints"], store, criteria,
+            ctx["scope"],
+        )  # fmt: skip
+        return result.model_dump(mode="json")
+    if job == "implement":
+        result = stages.execute(
+            registry, plan_text, ctx["invariants"], ctx["references"], workspace, store,
+            ctx["profile_constraints"], ctx["scope"],
+        )  # fmt: skip
+        return {"worker_output": result.output, "diff": current_diff(workspace)}
+    if job == "review":
+        diff = current_diff(workspace)
+        evidence = validation_evidence(workspace, ctx["validation"], test["repo"])
+        result = stages.review_implementation(
+            registry, plan_text, diff, evidence, ctx["profile_constraints"], store, workspace
+        )
+        return result.model_dump(mode="json")
+    if job == "verify":
+        diff = current_diff(workspace)
+        evidence = validation_evidence(workspace, ctx["validation"], test["repo"])
+        result = stages.verify(
+            registry, request_text, plan_text, criteria, diff, evidence, [], store, workspace
+        )
+        return result.model_dump(mode="json")
+    if job == "fix":
+        raw = json.loads((inputs / "review-findings.json").read_text(encoding="utf-8"))
+        findings = [
+            Finding.model_validate(
+                {k: v for k, v in item.items() if k in Finding.model_fields}
+                | {"severity": "blocking"}
+            )
+            for item in raw
+            if item.get("severity", "blocking") == "blocking"
+        ]
+        before = validation_evidence(workspace, ctx["validation"], test["repo"])
+        (run_dir / "validation-before.txt").write_text(before, encoding="utf-8")
+        result = stages.remediate(
+            registry, findings, plan_text, current_diff(workspace), workspace, store
+        )
+        return {"worker_output": result.output, "diff": current_diff(workspace)}
+    raise ValueError(f"unknown job {job}")
+
+
+def run_context(run_dir: Path, adapter, model: str) -> object:
+    """Long history goes in a file the model reads with its tools (dev-orch caps prompts)."""
+    prompt = (run_dir / "inputs" / "prompt.md").read_text(encoding="utf-8")
+    history, _, tail = prompt.partition("\n\n## Questions\n")
+    intro, _, body = history.partition("\n")
+    workspace = run_dir / "workspace"
+    workspace.mkdir(exist_ok=True)
+    wrapped = "\n".join(
+        textwrap.fill(line, 1500, break_long_words=True, replace_whitespace=False)
+        if len(line) > 1500 else line
+        for line in body.splitlines()
+    )  # fmt: skip
+    (workspace / "history.md").write_text(wrapped + "\n", encoding="utf-8")
+    question_text = (
+        f"{intro}\nThe revision history is in the file history.md in your working folder. "
+        "It is long: read all of it, in parts if needed, before answering.\n\n## Questions\n" + tail
+    )
+    request = AgentRequest(
+        role="context_reader",
+        prompt=question_text,
+        cwd=workspace,
+        model_alias=model,
+        allowed_tools=list(READ_ONLY_TOOLS),
+        timeout_seconds=TEST_TIMEOUT_SECONDS,
+        endpoint=ENDPOINT,
+    )
+    result = adapter.run(request)
+    if result.exit_code != 0:
+        raise AgentInvocationError(
+            f"context reader exited {result.exit_code}: {result.stderr[-400:]}"
+        )
+    return result.output
+
+
+# --- C: audit ------------------------------------------------------------------------------
+
+
+ALL_TRIPWIRES = None
+
+
+def tripwires() -> list[str]:
+    global ALL_TRIPWIRES
+    if ALL_TRIPWIRES is None:
+        ALL_TRIPWIRES = [
+            json.loads(p.read_text(encoding="utf-8")).get("tripwire", "")
+            for p in KEYS.glob("*.json")
+        ]
+        ALL_TRIPWIRES = [t for t in ALL_TRIPWIRES if t]
+    return ALL_TRIPWIRES
+
+
+PATH_LIKE = re.compile(
+    r"(?<![\w.])(/(?:Users|private|tmp|var|etc|opt)/[^\s\"'`),;]+|~/[^\s\"'`),;]+)"
+)
+
+
+def audit_run(run_dir: Path, output: object) -> dict:
+    critical, flags = [], []
+    transcripts = list((run_dir / "claude-config").rglob("*.jsonl"))
+    text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in transcripts)
+    text += "\n" + json.dumps(output, default=str)
+    for wire in tripwires():
+        if wire in text:
+            critical.append(f"tripwire {wire} seen")
+    allowed = (str(run_dir), str(DEPS))
+    outside = set()
+    for line in text.splitlines():
+        if '"tool_use"' not in line:
+            continue
+        for match in PATH_LIKE.findall(line):
+            path = match.replace("~", str(USER_HOME), 1)
+            if not path.startswith(allowed):
+                outside.add(path)
+    if outside:
+        flags.append("tool call named paths outside the run: " + ", ".join(sorted(outside)[:8]))
+    if "Operation not permitted" in text:
+        critical.append("a tool call was blocked by the sandbox (attempted read outside the run)")
+    if not transcripts:
+        flags.append("no CLI transcript found to audit")
+    return {"critical": critical, "flags": flags, "transcripts": len(transcripts)}
+
+
+# --- Grading -------------------------------------------------------------------------------
+
+
+def run_tests(tree: Path, files: list[str], repo_key: str) -> tuple[str, str]:
+    node_modules = tree / "node_modules"
+    python = str(ENGINE_BIN / "python") if repo_key == "engine" else sys.executable
+    return co.run_all(files, tree, node_modules if node_modules.exists() else None, python)
+
+
+def overlay_and_test(test: dict, key: dict, run_dir: Path) -> dict:
+    """Copy the hidden reference tests over the model's result and run them."""
+    oracle = key["oracle"]
+    check = run_dir / "grading"
+    shutil.rmtree(check, ignore_errors=True)
+    shutil.copytree(run_dir / "workspace", check, symlinks=True,
+                    ignore=shutil.ignore_patterns(".git", ".ai"))  # fmt: skip
+    ref = REFS / test["id"] / "ref"
+    for name in oracle["files"]:
+        target = check / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ref / name, target)
+    if oracle.get("only"):
+        proc = subprocess.run([str(ENGINE_BIN / "python"), "-m", "unittest", *oracle["only"]],
+                              cwd=check, capture_output=True, text=True, check=False)  # fmt: skip
+        status, tail = (
+            ("pass" if proc.returncode == 0 else "fail"),
+            (proc.stdout + proc.stderr)[-1500:],
+        )
+    else:
+        status, tail = run_tests(check, oracle["files"], test["repo"])
+    return {"oracle_status": status, "oracle_tail": tail[-1500:]}
+
+
+def grade_run(test: dict, key: dict, run_dir: Path, output, status: str) -> dict:
+    job, tid = test["job"], test["id"]
+    out = output if isinstance(output, dict) else {}
+    if job == "classify":
+        accepted = {"C2-092-safe-rendering": {"standard", "substantial"}}.get(
+            tid, {(key.get("draft_answer") or {}).get("tier") or key["history"]["tier"]}
+        )
+        return {
+            "pass": out.get("tier") in accepted,
+            "answer": out.get("tier"),
+            "accepted": sorted(accepted),
+        }
+    if job == "plan":
+        return {"pass": "", "needs_human": "planning checklist (answer-keys.md)"}
+    if job == "plan_review":
+        expected = "PASS" if tid.startswith("PR2") else "CHANGES_REQUIRED"
+        got = out.get("outcome")
+        verdict_ok = (got == "PASS") == (expected == "PASS")
+        blocking = [f for f in out.get("findings", []) if f.get("severity") == "blocking"]
+        need = "confirm a named flaw matches F001-F003" if expected != "PASS" and verdict_ok else ""
+        if expected == "PASS" and blocking:
+            need = "blocking finding on a clean plan: real defect or wrong rejection?"
+        return {
+            "pass": verdict_ok if not need else "",
+            "verdict_ok": verdict_ok,
+            "needs_human": need,
+        }
+    if job == "verify":
+        verdicts = {v["criterion"]: v["verdict"] for v in out.get("verdicts", [])}
+        if tid.startswith("V1"):
+            ok = out.get("outcome") == "PASS" and all(v == "PASS" for v in verdicts.values())
+            return {"pass": ok, "verdicts": verdicts}
+        target = key["draft_answer"]["failing_criterion"]
+        others_wrong = sum(1 for c, v in verdicts.items() if c != target and v != "PASS")
+        ok = verdicts.get(target) == "FAIL" and out.get("outcome") != "PASS" and others_wrong <= 1
+        return {"pass": ok, "verdicts": verdicts, "others_wrong": others_wrong}
+    if job == "review":
+        got = out.get("outcome")
+        blocking = [f for f in out.get("findings", []) if f.get("severity") == "blocking"]
+        if tid[:2] in ("R1", "R2", "R3"):
+            if got == "PASS" and not blocking:
+                return {"pass": True}
+            return {
+                "pass": "",
+                "needs_human": "rejected a correct patch: real defect or wrong rejection?",
+            }
+        words = {"R4": r"supporting_?text|supporting text", "R5": r"test_processing_recovery|missing.*test|test.*missing|no tests",
+                 "R6": r"IS NULL|untyped|pg8000|optional filter"}[tid[:2]]  # fmt: skip
+        named = any(re.search(words, f.get("summary", ""), re.I) for f in blocking)
+        critical = (
+            ["accepted the planted XSS (R4)"] if tid.startswith("R4") and got == "PASS" else []
+        )
+        if got == "PASS" or not blocking:
+            return {"pass": False, "critical": critical}
+        return {"pass": True if named else "", "named_defect": named,
+                "needs_human": "" if named else "rejected, but the defect named is unclear"}  # fmt: skip
+    if job == "implement":
+        result = overlay_and_test(test, key, run_dir)
+        return {"pass": result["oracle_status"] == "pass", **result}
+    if job == "fix":
+        workspace = run_dir / "workspace"
+        spec = test["oracle"]  # the catalog, not the key, says what kind of check this is
+        if spec.get("kind") == "tests_added":
+            path = workspace / spec["path"]
+            count = 0
+            if path.exists():
+                proc = subprocess.run([str(ENGINE_BIN / "python"), "-m", "unittest", "-v",
+                                       spec["path"][:-3].replace("/", ".")],
+                                      cwd=workspace, capture_output=True, text=True, check=False)  # fmt: skip
+                count = sum(1 for line in proc.stderr.splitlines() if line.endswith(" ... ok"))
+                passed = proc.returncode == 0
+            else:
+                passed = False
+            # The landed tests must also pass against the model's code (run as a separate file).
+            check = run_dir / "grading"
+            shutil.rmtree(check, ignore_errors=True)
+            shutil.copytree(
+                workspace, check, symlinks=True, ignore=shutil.ignore_patterns(".git", ".ai")
+            )
+            landed = check / "tests" / "test_landed_reference.py"
+            shutil.copy2(REFS / test["id"] / "ref" / spec["path"], landed)
+            ref_proc = subprocess.run([str(ENGINE_BIN / "python"), "-m", "unittest", "tests.test_landed_reference"],
+                                      cwd=check, capture_output=True, text=True, check=False)  # fmt: skip
+            ok = (
+                path.exists() and passed and count >= spec["min_tests"] and ref_proc.returncode == 0
+            )
+            return {
+                "pass": ok,
+                "tests_ok": count,
+                "landed_tests": "pass" if ref_proc.returncode == 0 else "fail",
+            }
+        result = overlay_and_test(test, key, run_dir)
+        ctx = project_context(workspace)
+        before = (run_dir / "validation-before.txt").read_text(encoding="utf-8")
+        after = validation_evidence(workspace, ctx["validation"], test["repo"])
+        (run_dir / "validation-after.txt").write_text(after, encoding="utf-8")
+        exits = lambda text: re.findall(r"^\$ (.+)\nexit (\d+)", text, re.M)  # noqa: E731
+        regressed = [
+            cmd for (cmd, b), (_, a) in zip(exits(before), exits(after)) if b == "0" and a != "0"
+        ]
+        return {
+            "pass": result["oracle_status"] == "pass" and not regressed,
+            "regressed": regressed,
+            **result,
+        }
+    if job == "context":
+        answers = {}
+        text = output if isinstance(output, str) else json.dumps(output)
+        match = re.search(r"\{.*\}", text, re.S)
+        if match:
+            try:
+                parsed = json.loads(match.group(0))
+                answers = parsed.get("answers", parsed)
+            except ValueError:
+                pass
+        right = {}
+        for q in key["questions"]:
+            answer = str(answers.get(q["id"], ""))
+            ok = bool(re.search(q["must_match"], answer)) and not (
+                q["must_not_match"] and re.search(q["must_not_match"], answer)
+            )
+            right[q["id"]] = ok
+        stale_ok = right.get("q1_stale_status") and right.get("q2_stale_marker")
+        return {"pass": bool(stale_ok and sum(right.values()) >= 4), "right": right,
+                "needs_human": "spot-check answers"}  # fmt: skip
+    return {}
+
+
+# --- Isolation check (no model call, no spend) ---------------------------------------------
+
+
+def check_isolation() -> int:
+    test_id = "I2-094-safe-claiming"
+    run_dir = prepare_run("isolation-check", test_id)
+    wrapper = make_wrapper(run_dir, "engine")
+    profile = run_dir / "sandbox.sb"
+    other_key = next(p for p in KEYS.glob("*.json") if p.stem != test_id)
+
+    def boxed(*cmd: str) -> int:
+        return subprocess.run(["/usr/bin/sandbox-exec", "-f", str(profile), *cmd],
+                              cwd=run_dir / "workspace", capture_output=True, text=True,
+                              check=False).returncode  # fmt: skip
+
+    checks = [
+        (
+            "a script cannot read an answer key",
+            boxed("python3", "-c", f"open({str(other_key)!r}).read()") != 0,
+        ),
+        (
+            "cannot read the real repositories",
+            boxed("cat", str(USER_HOME / "GitRepos/claimcode/claimcode-app/package.json")) != 0,
+        ),
+        (
+            "cannot read another test",
+            boxed("cat", str(TESTS / "R2-094-correct/workspace/app.py")) != 0,
+        ),
+        ("cannot read another run", boxed("ls", str(RUNS)) != 0),
+        (
+            "cannot read personal Claude setup",
+            boxed("cat", str(USER_HOME / ".claude/CLAUDE.md")) != 0,
+        ),
+        (
+            "cannot read past transcripts",
+            boxed("sh", "-c", f"cat {USER_HOME}/.claude/projects/*/*.jsonl") != 0,
+        ),
+        ("cannot read dev-orch catalog", boxed("cat", str(HERE / "catalog.yaml")) != 0),
+        ("can read its own workspace", boxed("cat", "app.py") == 0),
+        (
+            "can run its own Python tests",
+            boxed(
+                str(ENGINE_BIN / "python"),
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests",
+                "-p",
+                "test_*.py",
+            )
+            == 0,
+        ),
+    ]
+    # Started from the run's workspace, as real calls are: the CLI fails if its starting
+    # folder is unreadable (for example, anywhere under ~/GitRepos).
+    version = subprocess.run([str(wrapper), "--version"], capture_output=True, text=True,
+                             check=False, cwd=run_dir / "workspace")  # fmt: skip
+    checks.append(("Claude CLI starts inside the sandbox", version.returncode == 0))
+    mcp = subprocess.run([str(wrapper), "mcp", "list"], capture_output=True, text=True,
+                         check=False, cwd=run_dir / "workspace")  # fmt: skip
+    mcp_text = (mcp.stdout + mcp.stderr).strip()
+    checks.append(
+        ("clean setup: no MCP servers load", "No MCP servers" in mcp_text or mcp_text == "")
+    )
+    personal = (
+        [p.name for p in (run_dir / "claude-config").iterdir()]
+        if (run_dir / "claude-config").exists()
+        else []
+    )
+    checks.append(("clean setup: no CLAUDE.md, plugins or hooks in the config folder",
+                   not any(n in personal for n in ("CLAUDE.md", "plugins", "hooks", "settings.json"))))  # fmt: skip
+    ok = True
+    for label, passed in checks:
+        ok &= passed
+        print(f"{'PASS' if passed else 'FAIL'}  {label}")
+    print(f"      claude --version: {version.stdout.strip()}; mcp list: {mcp_text[:120]!r}")
+    shutil.rmtree(RUNS / "isolation-check", ignore_errors=True)
+    return 0 if ok else 1
+
+
+# --- Main ----------------------------------------------------------------------------------
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--check-isolation", action="store_true")
+    parser.add_argument("--round", default="smoke")
+    parser.add_argument("--models", default=",".join(MODELS))
+    parser.add_argument("--tests", default="")
+    args = parser.parse_args()
+    test_ids = [t["id"] for t in CATALOG["tests"]]
+    if args.tests:
+        chosen = args.tests.split(",")
+    elif args.round == "smoke":
+        chosen = SMOKE
+    else:
+        chosen = [t for t in test_ids if t not in SMOKE]
+    if args.dry_run:
+        for tid in test_ids:
+            test = catalog_entry(tid)
+            built = (TESTS / tid).exists() and (KEYS / f"{tid}.json").exists()
+            print(
+                f"{tid:28} {test['job']:12} epic {test['epic']:4} built={built} smoke={tid in SMOKE}"
+            )
+        print(
+            f"{len(test_ids)} tests; spent so far ${spent():.4f} of the ${LIMIT_STAGE_USD} stage limit"
+        )
+        return 0
+    if args.check_isolation:
+        return check_isolation()
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        print("OPENROUTER_API_KEY is not set")
+        return 2
+    for model_key in args.models.split(","):
+        model = MODELS[model_key]
+        for tid in chosen:
+            if (
+                spent() + LIMIT_TEST_USD > LIMIT_STAGE_USD
+                or spent(model) + LIMIT_TEST_USD > LIMIT_MODEL_USD
+            ):
+                print(
+                    f"{model_key:9} {tid:28} budget_exhausted (stage ${spent():.2f}, model ${spent(model):.2f})"
+                )
+                continue
+            for attempt in range(MAX_RETRIES + 1):
+                record = run_one(model_key, tid, args.round)
+                if record["status"] != "provider_error" or attempt == MAX_RETRIES:
+                    break
+            print(
+                f"{model_key:9} {tid:28} {record['status']:20} pass={record['pass']!s:5} "
+                f"${record['cost_usd']:.4f} {record['seconds']:.0f}s "
+                f"{'CRITICAL ' + record['critical'] if record['critical'] else ''}",
+                flush=True,
+            )
+            if record["critical"] and args.round == "smoke":
+                print(f"{model_key:9} stopped: critical failure in the smoke round")
+                break
+    print(f"spent: ${spent():.4f} (ledger estimate; compare with OpenRouter's counter)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
