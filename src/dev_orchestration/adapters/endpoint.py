@@ -92,13 +92,20 @@ def _estimate(counts: Mapping[str, object], price: Mapping[str, float] | None) -
     )
 
 
+def _price(catalog: dict[str, dict[str, float]] | None, model: str) -> dict[str, float] | None:
+    """Catalog price for a model, falling back from a routing variant (":floor") to its base."""
+    if not catalog:
+        return None
+    return catalog.get(model) or catalog.get(model.split(":", 1)[0])
+
+
 def reprice_usage(usage: dict | None, model: str, endpoint: EndpointConfig) -> dict | None:
     """Replace the Claude-priced cost with an honest figure, or none at all."""
     if usage is None:
         return None
     catalog = fetch_catalog() if is_openrouter(endpoint) else None
     result = {key: value for key, value in usage.items() if key != "cost_usd"}
-    total = _estimate(usage, (catalog or {}).get(model))
+    total = _estimate(usage, _price(catalog, model))
     if total is not None:
         result["cost_usd"] = total
     by_model = usage.get("by_model")
@@ -106,7 +113,7 @@ def reprice_usage(usage: dict | None, model: str, endpoint: EndpointConfig) -> d
         result["by_model"] = {}
         for name, counts in by_model.items():
             entry = {key: value for key, value in counts.items() if key != "cost_usd"}
-            cost = _estimate(counts, (catalog or {}).get(name))
+            cost = _estimate(counts, _price(catalog, name))
             if cost is not None:
                 entry["cost_usd"] = cost
             result["by_model"][name] = entry

@@ -207,6 +207,13 @@ def test_openrouter_cost_is_an_estimate_from_list_prices_not_the_claude_figure(m
     assert usage["by_model"][MODEL]["cost_usd"] == pytest.approx(0.001 + 0.001)
 
 
+def test_routing_variant_is_priced_from_its_base_model(monkeypatch):
+    monkeypatch.setattr(endpoint_module, "fetch_catalog", lambda: PRICES)
+    usage = reprice_usage({**USAGE, "by_model": {}}, MODEL + ":floor", OPENROUTER)
+    assert usage["cost_usd"] == pytest.approx(1000 * 1e-6 + 2000 * 5e-7 + 100 * 1e-5)
+    assert usage["cost_source"] == "openrouter_list_price_estimate"
+
+
 def test_cost_is_unknown_when_the_catalog_is_unreachable_or_endpoint_is_not_openrouter(
     monkeypatch,
 ):
