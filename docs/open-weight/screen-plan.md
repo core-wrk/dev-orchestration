@@ -11,9 +11,9 @@ models and a recommended mix of models for Stage 1B, at no more than $15 of Open
 
 - **Qwen3.8-27B**: fits the $2,999 Mac mini.
 - **Nemotron 3 Super (120B total, 12B active)**: fits the $5,099 Mac Studio.
-- **One more model of 120B parameters or fewer**: chosen in step 1 from OpenRouter's
-  catalog. It must support tool calls and offer a zero-retention server. I name it before
-  any spend. Larger models are out: passing with one gives no path to local hardware.
+- **Gemma 4 31B** (`google/gemma-4-31b-it`): fits the Mac mini. Chosen in step 1 because it
+  supports tool calls, offers a zero-retention server, and is under 120B parameters (see
+  `screen/results.md`). Larger models are out: passing with one gives no path to local hardware.
 
 ## Budget
 
