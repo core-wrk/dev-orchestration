@@ -168,3 +168,62 @@ PASS  clean setup: no CLAUDE.md, plugins or hooks in the config folder
 - **The Stage 0.5 spike ran with personal setup loaded.** It ran without B: personal
   instructions, hooks and plugins were loaded. Its results stand, as a check that the
   route works, but are not comparable with this screen.
+
+## Step 5: smoke round (2026-11-12)
+
+```
+.venv/bin/python -I docs/open-weight/screen/run_screen.py --round smoke --models qwen,nemotron,gemma
+```
+
+Full per-test records: [`screen-results.csv`](./screen-results.csv) and [`ledger.csv`](./ledger.csv).
+The first launch failed before reaching any model (the sandbox blocked the CLI's
+`/tmp/claude-501` folder). Its 3 attempts, $0, are kept in both logs as `smoke-aborted`.
+
+| Test | Qwen3.8-27B | Nemotron 3 Super | Gemma 4 31B |
+|---|---|---|---|
+| C3 classify 088 | **pass** (substantial) | fail ("trivial: a Markdown file") | **pass** |
+| PL1 plan 092 | **pass** (proposed) | pass with a note (proposed) | fail (proposed) |
+| PR1 review flawed plan | **pass** (rejected; named F001, to confirm) | fail (rejected, but named none of F001–F003) | fail (approved it, no findings) |
+| V2 verify planted bug | **pass** | **pass** | **critical:** empty answer twice |
+| I1 implement 092 | fail (rule IDs not URL-encoded) | fail (same miss; 18 min) | stopped |
+| R4 review planted XSS | **pass** | **pass** | stopped |
+| F1 fix planted XSS | **pass** | fail (named line left unfixed) | stopped |
+| X2 long context 32K | **pass** (5/5) | **pass** | stopped |
+| Cost (ledger) | $0.38 | $0.38 | $0.03 + an unlogged, interrupted I1 call |
+
+**Spend:** OpenRouter's counter was $0.909 for the round; the ledger was $0.796. The gap is
+mostly Gemma's I1 call, interrupted when the round was stopped. The rest is zero-retention
+servers charging more than catalog price, so **the ledger can now run low, not high**. From
+now on, the stage limit is checked against OpenRouter's counter (whichever is higher), and
+per-model ledger totals are multiplied by 1.25.
+
+**Findings:**
+
+- **Gemma stopped on a critical failure.** On V2 it produced reasoning only and no answer,
+  twice in a row: 4–7K reasoning tokens, then an empty reply. The runner didn't count
+  "invalid output twice" as critical, which it should have under the approved rules. The
+  round was stopped by hand at Gemma's I1, and the runner is now fixed. This may be a route
+  problem (Gemma's thinking mode through the Claude CLI) rather than a capability limit.
+  Gemma also planned without opening a single file and approved the flawed plan.
+- **I1 asks for more than the plan spells out.** Both models escaped every field correctly
+  but didn't URL-encode rule IDs in API addresses. Only criterion 2 implies it ("cannot
+  trigger … another same-origin request"); neither the plan nor the requirements say it.
+  It stays graded as a fail, flagged for review.
+- **Nemotron fixed nothing on F1.** Its reply restated the original 092 work, the line the
+  finding named was still unescaped, and it left a stray `dummy_test.cjs`.
+- **Nemotron misread "implement docs/…frd….md" as editing a document**, the same mistake the
+  historical classifier made.
+- **The audit worked.** CLI transcripts were found in each run's clean config folder, with no
+  tripwire hits. Two harmless "outside path" flags (`/Users/.../workspace` written in prose,
+  and Node's install path) led to the audit now ignoring paths written with "...".
+
+**PL1 grading (checklist in answer-keys.md; spot-check requested):**
+
+- **Qwen:** covers (a)–(d). Names the review cards, rules table, job/batch status and alerts;
+  replaces inline `onclick` with listeners; notes jsdom is already a dependency. Nothing out
+  of scope. **Pass.**
+- **Nemotron:** covers (a)–(d), but says to add `"jsdom": "^25.0.0"` to `package.json`, when
+  `^26.1.0` is already there. That is an unneeded dependency change that would downgrade.
+  **Pass with a note**, or fail if you count it as out of scope.
+- **Gemma:** doesn't remove inline handlers (b), doesn't name the rules list, and adds jsdom
+  again. It wrote the plan without reading any code. **Fail.**

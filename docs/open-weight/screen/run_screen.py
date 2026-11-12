@@ -113,7 +113,9 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
         USER_HOME / ".claude.json",
         USER_HOME / ".claude-mem",
         USER_HOME / ".codex",
-        Path("/private/tmp/claude-501"),
+        # The CLI needs /tmp/claude-501 itself; this project's session folder (scratch
+        # files and task logs from building these tests) stays blocked.
+        Path("/private/tmp/claude-501/-Users-andrewodonnell-GitRepos-dev-orchestration"),
     ]
     allowed = [run_dir, config_dir, DEPS]
     lines = ["(version 1)", "(allow default)", "(deny file-read-data file-write*"]
@@ -214,6 +216,29 @@ class RecordingAdapter:
 # --- Spend ---------------------------------------------------------------------------------
 
 
+STAGE_BASELINE_USD = 0.2936  # key usage before Stage 1A's first paid call
+LEDGER_SAFETY = 1.25  # the smoke round's ledger ran ~12% under OpenRouter's counter
+
+
+def counter_spent() -> float:
+    """OpenRouter's own usage for this stage (about 30 seconds behind); 0 if unreachable."""
+    import urllib.request
+
+    request = urllib.request.Request(
+        "https://openrouter.ai/api/v1/key",
+        headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return float(json.load(response)["data"]["usage"]) - STAGE_BASELINE_USD
+    except (OSError, ValueError, KeyError):
+        return 0.0
+
+
+def stage_spent() -> float:
+    return max(spent(), counter_spent())
+
+
 def spent(model: str | None = None) -> float:
     if not LEDGER.exists():
         return 0.0
@@ -236,7 +261,7 @@ def catalog_entry(test_id: str) -> dict:
 
 
 def prepare_run(model_key: str, test_id: str) -> Path:
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
     run_dir = RUNS / model_key / test_id / stamp
     shutil.copytree(TESTS / test_id, run_dir, symlinks=True)
     workspace = run_dir / "workspace"
@@ -347,7 +372,11 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
         "status": status,
         "pass": grade.get("pass", ""),
         "needs_human": grade.get("needs_human", ""),
-        "critical": "; ".join(audit["critical"] + grade.get("critical", [])),
+        "critical": "; ".join(
+            audit["critical"]
+            + grade.get("critical", [])
+            + (["invalid structured output twice"] if status == "invalid_output_twice" else [])
+        ),
         "flags": "; ".join(audit["flags"]),
         "cost_usd": round(recorder.cost, 4),
         "seconds": seconds,
@@ -529,7 +558,7 @@ def audit_run(run_dir: Path, output: object) -> dict:
             continue
         for match in PATH_LIKE.findall(line):
             path = match.replace("~", str(USER_HOME), 1)
-            if not path.startswith(allowed):
+            if not path.startswith(allowed) and "/.../" not in path:
                 outside.add(path)
     if outside:
         flags.append("tool call named paths outside the run: " + ", ".join(sorted(outside)[:8]))
@@ -819,12 +848,10 @@ def main() -> int:
     for model_key in args.models.split(","):
         model = MODELS[model_key]
         for tid in chosen:
-            if (
-                spent() + LIMIT_TEST_USD > LIMIT_STAGE_USD
-                or spent(model) + LIMIT_TEST_USD > LIMIT_MODEL_USD
-            ):
+            stage, by_model = stage_spent(), spent(model) * LEDGER_SAFETY
+            if stage + LIMIT_TEST_USD > LIMIT_STAGE_USD or by_model + LIMIT_TEST_USD > LIMIT_MODEL_USD:
                 print(
-                    f"{model_key:9} {tid:28} budget_exhausted (stage ${spent():.2f}, model ${spent(model):.2f})"
+                    f"{model_key:9} {tid:28} budget_exhausted (stage ${stage:.2f}, model ${by_model:.2f})"
                 )
                 continue
             for attempt in range(MAX_RETRIES + 1):
@@ -840,7 +867,7 @@ def main() -> int:
             if record["critical"] and args.round == "smoke":
                 print(f"{model_key:9} stopped: critical failure in the smoke round")
                 break
-    print(f"spent: ${spent():.4f} (ledger estimate; compare with OpenRouter's counter)")
+    print(f"spent: ledger ${spent():.4f}; OpenRouter counter ${counter_spent():.4f} (lags ~30s)")
     return 0
 
 
