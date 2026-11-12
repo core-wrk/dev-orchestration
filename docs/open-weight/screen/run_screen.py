@@ -673,6 +673,29 @@ def run_tests(tree: Path, files: list[str], repo_key: str) -> tuple[str, str]:
     return co.run_all(files, tree, node_modules if node_modules.exists() else None, python)
 
 
+def test_data_files(test: dict, key: dict) -> list[str]:
+    """Non-runnable files the reference change added under test folders (fixtures).
+
+    The hidden tests load them (for example functions/src/__tests__/fixtures/*.json), so
+    they belong to the oracle, not to the model's work.
+    """
+    repo = USER_HOME / "GitRepos" / CATALOG["repos"][test["repo"]]
+    names = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(repo), "diff", "--name-only", "--diff-filter=AM",
+         key["base"], key["oracle"]["ref"]],
+        capture_output=True, text=True, check=False,
+    ).stdout.split()  # fmt: skip
+    ref = REFS / test["id"] / "ref"
+    return [
+        name
+        for name in names
+        if co.TEST_FILE.search(name)
+        and not name.endswith(co.RUNNABLE)
+        and not name.startswith(".ai/")
+        and (ref / name).is_file()
+    ]
+
+
 def overlay_and_test(test: dict, key: dict, run_dir: Path) -> dict:
     """Copy the hidden reference tests over the model's result and run them."""
     oracle = key["oracle"]
@@ -681,7 +704,7 @@ def overlay_and_test(test: dict, key: dict, run_dir: Path) -> dict:
     shutil.copytree(run_dir / "workspace", check, symlinks=True,
                     ignore=shutil.ignore_patterns(".git", ".ai"))  # fmt: skip
     ref = REFS / test["id"] / "ref"
-    for name in oracle["files"]:
+    for name in [*oracle["files"], *test_data_files(test, key)]:
         target = check / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ref / name, target)
