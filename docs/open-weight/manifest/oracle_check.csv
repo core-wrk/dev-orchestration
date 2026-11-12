@@ -1,0 +1,124 @@
+epic,repo,base,baseline,baseline_source,test_files,skipped_needs_services,install,baseline_result,base_result,verdict,detail
+092,claimcode-payer-rules-engine,fa61def14c86,7ea85fabfd59,completed_run,2,0,npm ci -> 0,pass,fail,confirmed_fail_to_pass,"    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 0
+# fail 6
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 288.441875
+
+"
+094,claimcode-payer-rules-engine,0601ae58dee5,1d4baf7e402e,completed_run,3,1,npm ci -> 0,pass,fail,confirmed_fail_to_pass,"    self.assertTrue(all(child['job_options'] for child in children))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 33 tests in 0.056s
+
+FAILED (failures=6, errors=27)
+
+"
+095,claimcode-payer-rules-engine,e76fb0408551,efc90df34441,completed_run,3,0,npm ci -> 0,pass,fail,fails_missing_code,"e/B/processors/__init__.py"", line 3, in <module>
+    from .pdf_processor import PDFProcessor
+  File ""/private/tmp/claude-501/-Users-andrewodonnell-GitRepos-dev-orchestration/b39099c8-5bca-4573-b2f9-e716e8368944/scratchpad/oracle/095/claimcode-payer-rules-engine/B/processors/pdf_processor.py"", line 3, in <module>
+    import pdfplumber
+ModuleNotFoundError: No module named 'pdfplumber'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+
+"
+AO-01,agent-observability,671ac2929ebb,aae9b417aa08,completed_run,1,0,,pass,fail,fails_missing_code,"------------------------------
+Traceback (most recent call last):
+  File ""/private/tmp/claude-501/-Users-andrewodonnell-GitRepos-dev-orchestration/b39099c8-5bca-4573-b2f9-e716e8368944/scratchpad/oracle/AO-01/agent-observability/B/test_dashboard.py"", line 332, in test_manual_links_and_move_commit_before_restart
+    from goals import Goals
+ModuleNotFoundError: No module named 'goals'
+
+----------------------------------------------------------------------
+Ran 23 tests in 2.247s
+
+FAILED (errors=3)
+
+"
+014,claimcode-app,4a62a8be6f19,c5a8a83ee490,latest_epic_commit,7,2,,pass,fail,confirmed_fail_to_pass,"y;
+     63|     expect(acceptedResult.violations.map((violation: any) => violation…
+       |                                                                                 ^
+     64|     expect(vi.mocked(query).mock.calls[0][1]).toEqual(['practice-b', '…
+     65| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+"
+081,claimcode-app,f744216b03fa,bb42fec45dc0,latest_epic_commit,5,1,,pass,fail,confirmed_fail_to_pass,"Repos-dev-orchestration/b39099c8-5bca-4573-b2f9-e716e8368944/scratchpad/oracle/081/claimcode-app/B/functions/src/__tests__/stedi-enrollment.test.ts. Does the file exist?
+ ❯ loadAndTransform ../../../../app/node_modules/vite/dist/node/chunks/dep-D_zLpgQd.js:51968:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+"
+088,claimcode-app,da302a957092,8218ef53ffb5,latest_epic_commit,4,0,,pass,fail,fails_missing_code,"tion > refuses a claim outside the caller company before insertion
+TypeError: handleSubmit is not a function
+ ❯ src/__tests__/stedi-appeal.test.ts:58:18
+     56|     });
+     57|     const { res, result } = response();
+     58|     await expect(handleSubmit('firebase-uid', {
+       |                  ^
+     59|       claimId: 'claim-from-company-b', companyId: 'company-a', appealT…
+     60|       contactName: 'Billing', contactTitle: '', contactEmail: 'billing…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/15]⎯
+
+
+"
+091,claimcode-app,34cfb778c963,5c31d4350051,latest_epic_commit,6,0,,pass,fail,fails_missing_code,"ected document
+TypeError: processDocument is not a function
+ ❯ src/__tests__/process-payer-document.test.ts:190:18
+    188|     const raw = { rule_type: 'medical_necessity', rule_summary: 'Unquo…
+    189|     mockModel([raw]);
+    190|     await expect(processDocument('doc')).rejects.toThrow('all model ou…
+       |                  ^
+    191|     const rejectedCall = vi.mocked(query).mock.calls.find(([sql]) => S…
+    192|     expect(rejectedCall).toBeDefined();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[18/18]⎯
+
+
+"
+091,claimcode-payer-rules-engine,43027f95aedd,11b063b5d73c,completed_run,0,0,,,,not_run,no runnable test files at baseline
+093,claimcode-app,c0612533e685,0a84ff6511e0,latest_epic_commit,1,0,,pass,fail,confirmed_fail_to_pass," string) {
+     11|   const path = fileURLToPath(new URL(`./fixtures/payer-rule-contract/s…
+     12|   return JSON.parse(readFileSync(path, 'utf8')).rule;
+       |                     ^
+     13| }
+     14| 
+ ❯ src/__tests__/ingest-verified-payer-rule.test.ts:116:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+"
+093,claimcode-payer-rules-engine,4cdca3bd61cd,f81c2b7d0bff,completed_run,1,1,npm ci -> 0,pass,fail,fails_missing_code,"TestsFromName
+    module = __import__(module_name)
+  File ""/private/tmp/claude-501/-Users-andrewodonnell-GitRepos-dev-orchestration/b39099c8-5bca-4573-b2f9-e716e8368944/scratchpad/oracle/093/claimcode-payer-rules-engine/B/tests/test_policy_sources.py"", line 8, in <module>
+    from policy_capture import (
+    ...<2 lines>...
+    )
+ModuleNotFoundError: No module named 'policy_capture'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+
+"

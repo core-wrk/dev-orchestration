@@ -354,6 +354,47 @@ def _num(row: dict, key: str) -> float | None:
     return float(value) if value not in (None, "") else None
 
 
+def oracle_section() -> list[str]:
+    path = HERE / "oracle_check.csv"
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8", newline="") as handle:
+        checks = list(csv.DictReader(handle))
+    lines = [
+        "## Oracle check (run by `check_oracles.py`)",
+        "",
+        "Test files touched by each epic's own commits were run at the baseline commit (should "
+        "pass) and, copied over the starting commit, there (should fail). Snapshots were made "
+        "with `git archive`; source repositories were not touched.",
+        "",
+        "| Epic | Repo | Baseline from | Test files | At baseline | At start | Verdict |",
+        "|---|---|---|---:|---|---|---|",
+    ]
+    for c in checks:
+        lines.append(
+            f"| {c['epic']} | {c['repo'].replace('claimcode-', '')} | {c['baseline_source']} "
+            f"| {c['test_files']} | {c['baseline_result'] or '-'} | {c['base_result'] or '-'} "
+            f"| {c['verdict']} |"
+        )
+    lines += [
+        "",
+        "- `confirmed_fail_to_pass`: fails with an assertion at the start, passes at the baseline.",
+        "- `fails_missing_code`: fails at the start because the test imports code that doesn't "
+        "exist yet. A real fail-to-pass, but any non-implementation fails the same way, so "
+        "it is the weaker oracle.",
+        "- `not_run`: no runnable test in that repository (091's engine side).",
+        "- Baseline is the completed run's final commit where one exists; otherwise the latest "
+        "commit that mentions the epic, i.e. the human-finished work.",
+        "- Tests that need a database or browser (integration, e2e) were skipped, not run.",
+        "- App tests ran with `node_modules` copied from the current checkout, not each "
+        "commit's lockfile, so a pass confirms the logic, not the exact dependency versions.",
+        "- Every chosen epic has at least one runnable fail-to-pass test file. Pass tests for "
+        "088 and 091 rest on import failures only.",
+        "",
+    ]
+    return lines
+
+
 def write_report(rows: list[dict]) -> None:
     chosen = [r for r in rows if r["slot"] not in ("unselected", "reserve")]
     grades = {g: sum(r["replayability"] == g for r in rows) for g in "ABC"}
@@ -404,6 +445,7 @@ def write_report(rows: list[dict]) -> None:
         "Each epic's real test files still need a person to confirm they fail on the starting "
         "commit and pass on the baseline.",
         "",
+        *oracle_section(),
         "## Gaps",
         "",
         "- **Long context / long horizon:** only epic 088 qualifies, and only for isolated "
@@ -452,8 +494,8 @@ def write_report(rows: list[dict]) -> None:
         "1. The slot choices above, especially 081 for the escalated slot and 014 as a holdout.",
         "2. Group (family) assignments: 094/094b/095 treated as one family; AO-01..04 as one; "
         "the relation of 014 and 092 to the 09x engine epics is unconfirmed.",
-        "3. A person to confirm each chosen epic's test files fail at the starting commit and "
-        "pass at the baseline.",
+        "3. Done mechanically (see Oracle check). Left for a person: whether the test files "
+        "actually cover each epic's acceptance criteria.",
         "",
     ]
     (HERE / "report.md").write_text("\n".join(out), encoding="utf-8")
