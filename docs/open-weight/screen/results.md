@@ -227,3 +227,27 @@ per-model ledger totals are multiplied by 1.25.
   **Pass with a note**, or fail if you count it as out of scope.
 - **Gemma:** doesn't remove inline handlers (b), doesn't name the rules list, and adds jsdom
   again. It wrote the plan without reading any code. **Fail.**
+
+## Step 6: full round (in progress, 2026-11-12)
+
+Results so far are in [`screen-results.csv`](./screen-results.csv). A full write-up follows
+when the round ends. Recorded now so it isn't lost:
+
+### Proposed: detect a stalled server call (not yet built)
+
+**What happened.** On Nemotron's I5, the model's reply was cut off mid-stream at 17:20.
+The Claude CLI asked the server to resume, and that request never returned. The run then sat
+idle until the 30-minute test timeout, about 23 minutes later. It cost only $0.017, which
+confirms almost no tokens were produced. This is a server stall, not the model being slow.
+It is recorded as a `timeout`, flagged as a stall, and will be re-run.
+
+**Proposal.** The runner watches the CLI's transcript while a test runs. If nothing new is
+written for 5 minutes (no model output and no tool result), it ends the call and records
+`stalled` instead of `timeout`. A stall counts as an infrastructure fault: it gets the one
+retry, and it does not count against the model. A model that is working but slow keeps
+writing to its transcript, so it still runs to the 30-minute limit as before.
+
+**How we'd know it works.** A test with a stalled call ends within about 6 minutes and is
+recorded `stalled` and retried once. The tests that legitimately ran long in this round
+(Nemotron's I1, I3 and I4) would not have been cut off, because their transcripts were still
+growing.
