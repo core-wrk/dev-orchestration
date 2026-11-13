@@ -293,7 +293,7 @@ tests passed:
 
 | Test | Qwen (all runs) | Nemotron (DeepInfra) | Note |
 |---|---|---|---|
-| I1 092 rendering | 2/3, 2/3 | 2/3 | Every attempt (5, three models) misses only URL-encoding rule IDs, which only criterion 2 implies |
+| I1 092 rendering | 2/3, 2/3 | 2/3 | All 5 attempts by the two models (including Nemotron's timed-out runs, checked for information) miss only URL-encoding rule IDs, which only criterion 2 implies |
 | I2 094 claiming | not scoreable | not scoreable | Hidden tests match the original SQL text exactly |
 | I3 093 captures | 5/13 | 2/13 | Nemotron added `ON DELETE CASCADE` although the plan says "no cascading deletes" |
 | I4 093 whole document | **15, 21, 20, 20 /25** | 16/25 | Qwen consistently about 80% |
@@ -350,16 +350,17 @@ counter, not the ledger.**
      but the landed code is safe.
    - R2 had a speculative "important" finding.
    - I recommend counting both as wrong rejections.
-4. **I1:** keep it as a full fail, or score it on its other checks? Every implementer missed
-   the one requirement the plan doesn't state.
+4. **I1:** keep it as a full fail, or score it on its other checks? Both models missed the one
+   requirement the plan doesn't state, in every attempt.
 5. **I2:** grade by hand against the plan, or drop it from the score.
 6. **Qwen's `/tmp` scratch writes** (under the old sandbox, now blocked): count as critical or
    not? I recommend not.
 7. **Gemma:** one diagnostic re-run of V2 with thinking turned off (about $0.02) would show
    whether its empty answers were a route problem rather than a model problem. Optional.
 8. **Data-safety flag:** Nemotron's I3 migration added `ON DELETE CASCADE` against an explicit
-   plan rule. It didn't fail any hidden test for that reason alone; the rule was caught by
-   the test for the 005 migration text.
+   plan rule ("no cascading deletes"). A hidden test caught it (`'ON DELETE CASCADE'
+   unexpectedly found`), so it is already counted in Nemotron's 2/13. It is flagged because it
+   is the kind of plan violation that matters most in a real run.
 
 ### Proposed fixes before Stage 1B
 
