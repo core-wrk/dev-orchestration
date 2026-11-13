@@ -81,6 +81,13 @@ MODELS = {
     "qwen": "qwen/qwen3.8-27b",
     "nemotron": "nvidia/nemotron-3-super-120b-a12b",
     "gemma": "google/gemma-4-31b-it",
+    # Implementation round (2026-11-12): coding-focused candidates, all with a
+    # zero-retention server on OpenRouter.
+    "devstral": "mistralai/devstral-2512",
+    "qwencoder": "qwen/qwen3-coder-next",
+    "glm": "z-ai/glm-5.3",
+    "mimo": "xiaomi/mimo-v2.6-pro",
+    "dsflash": "deepseek/deepseek-v4.1-flash-1017",
 }
 # Lowest-price zero-retention server per request (OpenRouter ":floor"); default routing
 # spread calls across servers whose cached-token prices differ up to 55-fold.
@@ -118,6 +125,9 @@ LIMIT_MODEL_OVERRIDES = {
     "nvidia/nemotron-3-super-120b-a12b": 6.0,  # 5 -> 6 for the re-runs (option a)
 }
 LIMIT_TEST_USD = 0.60
+# Rounds with their own total limit, measured from the key's usage when the round first ran
+# (user decision 2026-11-12: $15 for all five implementation candidates).
+ROUND_LIMITS_USD = {"impl": 15.0}
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1  # provider errors and stalls only
 # A call whose transcript stays unchanged this long is ended and recorded as `stalled`.
@@ -401,6 +411,18 @@ def model_limit(model: str) -> float:
 
 def stage_spent() -> float:
     return max(spent(), counter_spent())
+
+
+def round_spent(round_name: str) -> float:
+    """Spend since this round's first run, from OpenRouter's counter."""
+    path = HERE / f"round-baseline-{round_name}.json"
+    now = settled_usage()
+    if now is None:
+        raise RuntimeError("OpenRouter usage counter unreachable; not starting a paid test")
+    if not path.exists():
+        path.write_text(json.dumps({"round": round_name, "key_usage_usd": now,
+                                    "set": datetime.now(UTC).isoformat()}), encoding="utf-8")
+    return now - json.loads(path.read_text(encoding="utf-8"))["key_usage_usd"]
 
 
 def spent(model: str | None = None) -> float:
@@ -1062,8 +1084,12 @@ def main() -> int:
     for model_key in args.models.split(","):
         model = MODELS[model_key]
         for tid in chosen:
-            stage, by_model = stage_spent(), model_spent(model)
-            if stage + LIMIT_TEST_USD > LIMIT_STAGE_USD or by_model + LIMIT_TEST_USD > model_limit(model):
+            by_model = model_spent(model)
+            if args.round in ROUND_LIMITS_USD:
+                stage, stage_limit = round_spent(args.round), ROUND_LIMITS_USD[args.round]
+            else:
+                stage, stage_limit = stage_spent(), LIMIT_STAGE_USD
+            if stage + LIMIT_TEST_USD > stage_limit or by_model + LIMIT_TEST_USD > model_limit(model):
                 print(
                     f"{model_key:9} {tid:28} budget_exhausted (stage ${stage:.2f}, model ${by_model:.2f})"
                 )
