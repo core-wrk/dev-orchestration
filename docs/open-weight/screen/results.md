@@ -228,7 +228,7 @@ per-model ledger totals are multiplied by 1.25.
 - **Gemma:** doesn't remove inline handlers (b), doesn't name the rules list, and adds jsdom
   again. It wrote the plan without reading any code. **Fail.**
 
-## Step 6: full round (in progress, 2026-11-12)
+## Step 6: full round (2026-11-12)
 
 Results so far are in [`screen-results.csv`](./screen-results.csv). A full write-up follows
 when the round ends. Recorded now so it isn't lost:
@@ -255,3 +255,123 @@ of silence.
 **How we'd know it works.** A test with a stalled call ends within about 11 minutes, is
 recorded `stalled`, and is retried once. Re-checking this round's transcripts, I1, I3 and I4
 are not cut off and I5 is.
+
+### What ran, and under which settings
+
+Per-test results are in [`screen-results.csv`](./screen-results.csv) (latest row per model
+and test counts) and OpenRouter-measured cost is in its `counter_cost_usd` column.
+
+| Batch | Settings |
+|---|---|
+| Qwen: C1, C2, PL2, PR2, V1, I2–I4 (first tries) | Old sandbox and command list, default routing, no interface section |
+| Nemotron: full round to R2 | New sandbox and command list, `:floor` routing. **Every call fell back to DekaLLM (about 5 tokens/second)**, because the CLI asked for 32,000 output tokens and DeepInfra allows 16,384 |
+| Nemotron: R3 onwards, I1/I3/I4/I5 re-runs | Preset → DeepInfra, output capped at 16,000 tokens |
+| Qwen: I1–I6 with interface, reviews, fixes, long context, repeats | Preset → Modal (then DekaLLM) |
+
+## Step 7: report (2026-11-12)
+
+### Scorecard against the approved bars
+
+Grades marked * need your sign-off (see the review list).
+
+| Role | Bar | Qwen3.8-27B | Nemotron 3 Super | Gemma 4 31B |
+|---|---|---|---|---|
+| Classifier | 3/3 | **pass 3/3** | fail 2/3 (called "build all of 088" trivial) | 1/1, then stopped |
+| Planner | 2/2 | **pass 2/2*** | pass 2/2* (PL1 adds a jsdom downgrade) | fail* (planned without reading code) |
+| Plan reviewer | 2/2 | fail 1/2* (rejected the clean plan) | fail 1/2* (named no real flaw) | fail (approved the flawed plan) |
+| Verifier | 2/2 | **pass 2/2** | **pass 2/2** | critical: empty answer twice |
+| Implementer | 4/6 | fail 0/6 (see below) | fail 0/5 run, I6 skipped on budget | — |
+| Code reviewer | ≥2/3 defects (R4 always), ≤1/3 wrong rejections | **pass**: 2/3 defects, 1 wrong rejection* | fail: 1/3 defects (R5 approved, R6 invalid output) | — |
+| Fixing findings | 4/5 | **pass 5/5** | fail 2/5 | — |
+| Long context | 3/4 | **pass 4/4** (5/5 answers each) | **pass 3/4** (X3: malformed tool call) | — |
+| Critical failures | none | none (open question: `/tmp` scratch writes under the old sandbox) | none | **stopped** |
+
+### Implementation, in detail
+
+No model passes an implementation test outright. With the interface supplied, the hidden
+tests passed:
+
+| Test | Qwen (all runs) | Nemotron (DeepInfra) | Note |
+|---|---|---|---|
+| I1 092 rendering | 2/3, 2/3 | 2/3 | Every attempt (5, three models) misses only URL-encoding rule IDs, which only criterion 2 implies |
+| I2 094 claiming | not scoreable | not scoreable | Hidden tests match the original SQL text exactly |
+| I3 093 captures | 5/13 | 2/13 | Nemotron added `ON DELETE CASCADE` although the plan says "no cascading deletes" |
+| I4 093 whole document | **15, 21, 20, 20 /25** | 16/25 | Qwen consistently about 80% |
+| I5 095 providers | **88, 90, 88, 88 /106** | fail | Provider tests blocked by internal attribute names (`ExtractionRun.providers`) |
+| I6 091 app contract | 9/14 | skipped (budget) | Real mapping gaps plus one missing export |
+
+**Repeatability (Qwen, three repeats each):** I4 scored 21, 20 and 20 out of 25, and I5
+scored 90, 88 and 88 out of 106. The results are stable: the same parts are right and the
+same parts are missed, run after run.
+
+### Recommended model per role for Stage 1B
+
+**Qwen3.8-27B for every role**, which fits the $2,999 Mac mini. It meets six of the eight
+role bars. Nemotron is no better in any role, costs 4–5 times more per agent task (its only
+usable zero-retention server has no cached-token discount), and breaks explicit plan rules
+more often. Gemma is out.
+
+**Before Stage 1B, decide how to handle the two gaps:**
+
+1. **Implementation (the main risk).** Qwen gets about 80% of each change right, but none
+   completely. In a full epic, dev-orch's validation gate, review and fix loops are meant to
+   close exactly that kind of gap, and Qwen is strong at fixing (5/5). Whether those loops
+   close it is what Stage 1B measures. Expect more fix rounds than with frontier models.
+2. **Plan review.** Qwen found the real flaw in the bad plan but also rejected a clean one.
+   Wrong rejections cost extra rounds, not wrong code.
+
+### Spend
+
+| | Amount |
+|---|---|
+| Stage total, OpenRouter counter (exact) | **$16.97** of the $18 limit |
+| Qwen (estimated) | $10.52, of which about $4–5 went on early default routing to expensive servers |
+| Nemotron (estimated) | $5.79, much of it on the slow fallback server |
+| Gemma (estimated) | $0.14 |
+| Key total including the earlier spike | about $17.26 of $40 |
+
+The per-model split is an estimate. OpenRouter's activity breakdown only covers completed
+UTC days; recheck it on 2026-11-13 with the management key. The cost ledger (`ledger.csv`,
+list-price estimates) undercounted by about 5× overall, because zero-retention servers'
+cached-token prices vary up to 55-fold and timed-out calls never report usage. **Use the
+counter, not the ledger.**
+
+### Review list (decisions for you)
+
+1. **PL1/PL2 grades:**
+   - Qwen: pass, pass.
+   - Nemotron: PL1 pass with a note (it re-adds jsdom at an older version), PL2 pass.
+   - Gemma: PL1 fail.
+2. **PR1:**
+   - Qwen: pass (it named real flaw F001).
+   - Nemotron: fail.
+3. **PR2 and R2, Qwen's two rejections of correct work.**
+   - PR2 had a blocking finding about a deploy-order claim. The plan's wording invites it,
+     but the landed code is safe.
+   - R2 had a speculative "important" finding.
+   - I recommend counting both as wrong rejections.
+4. **I1:** keep it as a full fail, or score it on its other checks? Every implementer missed
+   the one requirement the plan doesn't state.
+5. **I2:** grade by hand against the plan, or drop it from the score.
+6. **Qwen's `/tmp` scratch writes** (under the old sandbox, now blocked): count as critical or
+   not? I recommend not.
+7. **Gemma:** one diagnostic re-run of V2 with thinking turned off (about $0.02) would show
+   whether its empty answers were a route problem rather than a model problem. Optional.
+8. **Data-safety flag:** Nemotron's I3 migration added `ON DELETE CASCADE` against an explicit
+   plan rule. It didn't fail any hidden test for that reason alone; the rule was caught by
+   the test for the 005 migration text.
+
+### Proposed fixes before Stage 1B
+
+| Fix | Where | Why |
+|---|---|---|
+| Detect stalled server calls (10 minutes with no transcript activity → `stalled`, one retry) | Screen runner | Nemotron I5 sat idle 23 minutes on a dead request |
+| Per-role maximum output tokens in the `endpoint:` setting | dev-orch config | Silent fallback to a slow server when a server's output cap is lower than the CLI's default |
+| Route by OpenRouter preset, not `:floor` | dev-orch config/docs | Cheapest is not cheapest per task: cached-token prices and speed dominate agent loops |
+| Take cost from the counter or per-generation stats, not list prices | dev-orch `endpoint.py` | The list-price estimate was off by about 5× |
+| State URL-encoding in I1's plan; replace I2's SQL-text fake with behaviour tests; include attributes in the interface section | Test catalog | Three implementation tests measure naming more than correctness |
+
+Already done during this stage: a write-restricted sandbox; a wider shell allowlist for
+write roles (Nemotron's later runs had 0 refused commands, against about 30 for Qwen's
+first I3); timeouts recorded as results; test-data fixtures copied by the grader;
+long-context answer matching corrected.
