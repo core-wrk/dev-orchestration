@@ -346,23 +346,28 @@ class RecordingAdapter:
             on_process_started=_chain(request.on_process_started, watch.started),
             on_process_finished=_chain(request.on_process_finished, watch.finished),
         )
+        def ended_by_watch(cause=None):
+            # The CLI may exit cleanly (code 143) on our SIGTERM rather than die of it.
+            if watch.over_budget:
+                self.recorder.record(request, None, "over_budget")
+                raise OverBudgetError(
+                    f"test spend passed ${HARD_TEST_USD:.2f} while running; call ended"
+                ) from cause
+            if watch.stalled:
+                self.recorder.record(request, None, "stalled")
+                raise StalledError(
+                    f"no transcript activity for {STALL_SECONDS // 60} minutes; call ended"
+                ) from cause
+
         try:
             result = self.inner.run(request)
         except AgentTimeoutError:
             self.recorder.record(request, None, "timeout")
             raise
         except AgentInterruptedError as exc:
-            if watch.over_budget:
-                self.recorder.record(request, None, "over_budget")
-                raise OverBudgetError(
-                    f"test spend passed ${HARD_TEST_USD:.2f} while running; call ended"
-                ) from exc
-            if watch.stalled:
-                self.recorder.record(request, None, "stalled")
-                raise StalledError(
-                    f"no transcript activity for {STALL_SECONDS // 60} minutes; call ended"
-                ) from exc
+            ended_by_watch(exc)
             raise
+        ended_by_watch()
         self.recorder.record(request, result, "ok" if result.exit_code == 0 else "error")
         return result
 
