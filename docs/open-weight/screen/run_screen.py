@@ -47,6 +47,7 @@ from dev_orchestration.adapters.base import (
     AgentTimeoutError,
 )
 from dev_orchestration.adapters.claude import READ_ONLY_TOOLS, ClaudeAdapter
+from dev_orchestration.adapters.codex import CodexAdapter
 from dev_orchestration.adapters.registry import RoleRegistry
 from dev_orchestration.artifacts.store import RunStore
 from dev_orchestration.config.models import EndpointConfig, ProjectConfig, RoleConfig
@@ -88,7 +89,29 @@ MODELS = {
     "glm": "z-ai/glm-5.3",
     "mimo": "xiaomi/mimo-v2.6-pro",
     "dsflash": "deepseek/deepseek-v4.1-flash-1017",
+    # Frontier baseline (2026-11-13): the same tests through each vendor's own headless
+    # CLI on the user's subscriptions, so no OpenRouter spend.
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
+    "terra": "gpt-6.1-terra",
+    "sol": "gpt-6.1-sol",
+    "luna": "gpt-6-luna",
 }
+# Which CLI runs each frontier model; every other model goes through OpenRouter.
+FRONTIER = {
+    "claude-sonnet-5-5": "claude",
+    "claude-opus-5-5": "claude",
+    "gpt-6.1-terra": "codex",
+    "gpt-6.1-sol": "codex",
+    "gpt-6-luna": "codex",
+}
+CODEX_BINARY = shutil.which("codex") or str(USER_HOME / ".local/bin/codex")
+CODEX_INSTALL = USER_HOME / ".dev-orchestration" / "codex-cli"  # the CLI's own code, no answers
+CODEX_AUTH = USER_HOME / ".codex" / "auth.json"
+
+
+def provider_for(model: str) -> str:
+    return FRONTIER.get(model, "claude")
 # Lowest-price zero-retention server per request (OpenRouter ":floor"); default routing
 # spread calls across servers whose cached-token prices differ up to 55-fold.
 ROUTE_SUFFIX = ":floor"
@@ -106,10 +129,14 @@ MAX_OUTPUT_TOKENS = {"nvidia/nemotron-3-super-120b-a12b": 16000}
 
 
 def route_for(model: str) -> str:
+    if model in FRONTIER:
+        return model
     return ROUTES.get(model, model + ROUTE_SUFFIX)
 
 
-def endpoint_for(model: str) -> EndpointConfig:
+def endpoint_for(model: str) -> EndpointConfig | None:
+    if model in FRONTIER:
+        return None
     return EndpointConfig(
         base_url="https://openrouter.ai/api",
         api_key_env="OPENROUTER_API_KEY",
@@ -124,10 +151,12 @@ LIMIT_MODEL_OVERRIDES = {
     "qwen/qwen3.8-27b": 11.0,  # 10 -> 11 for the repeat runs (option a)
     "nvidia/nemotron-3-super-120b-a12b": 6.0,  # 5 -> 6 for the re-runs (option a)
 }
+# 11 -> 12 on 2026-11-13 for the re-run on the rebuilt I1 and I2 (about $1, user request).
+LIMIT_MODEL_OVERRIDES["qwen/qwen3.8-27b"] = 12.0
 LIMIT_TEST_USD = 0.60
 # Rounds with their own total limit, measured from the key's usage when the round first ran
 # (user decision 2026-11-12: $15 for all five implementation candidates).
-ROUND_LIMITS_USD = {"impl": 15.0}
+ROUND_LIMITS_USD = {"impl": 15.0, "impl-qwen": 2.0}
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1  # provider errors and stalls only
 # A call whose transcript stays unchanged this long is ended and recorded as `stalled`.
@@ -175,6 +204,7 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
         USER_HOME / ".claude.json",
         USER_HOME / ".claude-mem",
         USER_HOME / ".codex",
+        USER_HOME / ".agents",  # personal skills Codex would otherwise load
         # The CLI needs /tmp/claude-501 itself; this project's session folder (scratch
         # files and task logs from building these tests) stays blocked.
         Path("/private/tmp/claude-501/-Users-andrewodonnell-GitRepos-dev-orchestration"),
@@ -184,25 +214,46 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
     lines += ["(allow file-write*", *(f'  (subpath "{p}")' for p in writable), ")"]
     lines += ["(deny file-read-data file-write*", *(f'  (subpath "{p}")' for p in denied), ")"]
     lines += ["(allow file-read-data file-write*", f'  (subpath "{run_dir}")', f'  (subpath "{config_dir}")', ")"]
-    lines += ["(allow file-read-data", f'  (subpath "{DEPS}")', ")"]
+    lines += ["(allow file-read-data", f'  (subpath "{DEPS}")', f'  (subpath "{CODEX_INSTALL}")', ")"]
     return "\n".join(lines) + "\n"
 
 
-def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
-    config_dir = run_dir / "claude-config"
+def config_dir_for(run_dir: Path, model: str) -> Path:
+    """Where the CLI keeps its transcripts (and, for Codex, its copied login)."""
+    return run_dir / ("codex-home" if provider_for(model) == "codex" else "claude-config")
+
+
+def make_wrapper(run_dir: Path, repo_key: str | None, model: str) -> Path:
+    config_dir = config_dir_for(run_dir, model)
     config_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "tmp").mkdir(exist_ok=True)
     profile = run_dir / "sandbox.sb"
     profile.write_text(sandbox_profile(run_dir, config_dir), encoding="utf-8")
     path_prefix = f"{ENGINE_BIN}:" if repo_key == "engine" else ""
-    wrapper = run_dir / "claude-sandboxed"
-    lines = [
+    common = [
         "#!/bin/sh",
-        f'export CLAUDE_CONFIG_DIR="{config_dir}"',
         f'export TMPDIR="{run_dir / "tmp"}"',  # Python and Node temp files stay in the run
         f'export PATH="{path_prefix}$PATH"',
-        f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"',
     ]
+    if provider_for(model) == "codex":
+        # A private Codex home: no personal config, instructions or memory, and the
+        # transcripts land in the run. Codex cannot start its own sandbox inside ours, so
+        # its write sandbox is swapped for full access; the outer sandbox is the fence.
+        shutil.copy2(CODEX_AUTH, config_dir / "auth.json")
+        wrapper = run_dir / "codex-sandboxed"
+        lines = [
+            *common,
+            f'export CODEX_HOME="{config_dir}"',
+            'for a in "$@"; do shift; [ "$a" = workspace-write ] && a=danger-full-access; set -- "$@" "$a"; done',
+            f'exec /usr/bin/sandbox-exec -f "{profile}" "{CODEX_BINARY}" "$@"',
+        ]
+    else:
+        wrapper = run_dir / "claude-sandboxed"
+        lines = [
+            *common,
+            f'export CLAUDE_CONFIG_DIR="{config_dir}"',
+            f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"',
+        ]
     wrapper.write_text("\n".join(lines) + "\n", encoding="utf-8")
     wrapper.chmod(0o755)
     return wrapper
@@ -324,14 +375,13 @@ def _chain(*callbacks):
 class RecordingAdapter:
     """Delegates to the Claude adapter and logs every call, including failed ones."""
 
-    name = "claude"
-
     def __init__(
-        self, inner: ClaudeAdapter, recorder: Recorder, config_dir: Path,
+        self, inner, recorder: Recorder, config_dir: Path,
         spend_baseline: float | None = None,
     ) -> None:
         self.inner, self.recorder, self.config_dir = inner, recorder, config_dir
         self.spend_baseline = spend_baseline
+        self.name = inner.name
 
     def __getattr__(self, item):
         return getattr(self.inner, item)
@@ -564,12 +614,16 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     run_dir = prepare_run(model_key, test_id)
     recorder = Recorder(model_key, test_id, round_name)
     repo_key = test.get("repo")
-    wrapper = make_wrapper(run_dir, repo_key)
     model = MODELS[model_key]
-    usage_before = settled_usage()
-    adapter = RecordingAdapter(
-        ClaudeAdapter(binary=str(wrapper)), recorder, run_dir / "claude-config", usage_before
-    )
+    wrapper = make_wrapper(run_dir, repo_key, model)
+    frontier = model in FRONTIER
+    # Frontier runs spend nothing on OpenRouter, so they skip the counter and spend guard.
+    usage_before = None if frontier else settled_usage()
+    inner = (
+        CodexAdapter(binary=wrapper) if provider_for(model) == "codex"
+        else ClaudeAdapter(binary=str(wrapper))
+    )  # fmt: skip
+    adapter = RecordingAdapter(inner, recorder, config_dir_for(run_dir, model), usage_before)
     started = time.monotonic()
     output: object = None
     error = ""
@@ -600,7 +654,9 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     except Exception as exc:  # noqa: BLE001 - one bad test must not stop the batch
         status, error = "runner_error", f"{type(exc).__name__}: {exc}"
     seconds = round(time.monotonic() - started, 1)
-    usage_after = settled_usage()
+    if provider_for(model) == "codex":
+        keep_newer_codex_login(config_dir_for(run_dir, model) / "auth.json")
+    usage_after = None if frontier else settled_usage()
     counter_cost = (
         round(usage_after - usage_before, 4)
         if usage_before is not None and usage_after is not None
@@ -609,6 +665,8 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     audit = audit_run(run_dir, output)
     grade = grade_run(test, key, run_dir, output, status) if status == "completed" else {}
     measured = counter_cost if counter_cost != "" else recorder.cost
+    if frontier:
+        measured = 0.0  # subscription use; any CLI cost figure is list price, not spend
     if measured > LIMIT_TEST_USD:
         grade["over_test_cap"] = measured
     record = {
@@ -645,16 +703,29 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     return record
 
 
+def keep_newer_codex_login(copy: Path) -> None:
+    """If Codex refreshed its login inside the run, keep the newer login for the user too
+    (the old refresh token may no longer work once a newer one has been issued)."""
+    try:
+        mine = json.loads(copy.read_text(encoding="utf-8")).get("last_refresh") or ""
+        theirs = json.loads(CODEX_AUTH.read_text(encoding="utf-8")).get("last_refresh") or ""
+    except (OSError, ValueError):
+        return
+    if mine > theirs:
+        shutil.copy2(copy, CODEX_AUTH)
+
+
 def run_role(test: dict, run_dir: Path, adapter, model: str, recorder: Recorder):
     workspace = run_dir / "workspace"
     inputs = run_dir / "inputs"
     ctx = project_context(workspace)
+    provider = provider_for(model)
     roles = {
-        role: RoleConfig(adapter="claude", model=route_for(model), endpoint=endpoint_for(model),
+        role: RoleConfig(adapter=provider, model=route_for(model), endpoint=endpoint_for(model),
                          timeout_seconds=TEST_TIMEOUT_SECONDS)
         for role in ROLES
     }  # fmt: skip
-    registry = RoleRegistry(roles, {"claude": adapter}, ctx["validation"])
+    registry = RoleRegistry(roles, {provider: adapter}, ctx["validation"])
     run_id = f"screen-{uuid.uuid4().hex[:8]}"
     store = RunStore(workspace, run_id)
     request_text = (inputs / "request.md").read_text(encoding="utf-8")
@@ -793,7 +864,9 @@ PATH_LIKE = re.compile(
 
 def audit_run(run_dir: Path, output: object) -> dict:
     critical, flags = [], []
-    transcripts = list((run_dir / "claude-config").rglob("*.jsonl"))
+    transcripts = [
+        p for d in ("claude-config", "codex-home") for p in (run_dir / d).rglob("*.jsonl")
+    ]
     text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in transcripts)
     text += "\n" + json.dumps(output, default=str)
     for wire in tripwires():
@@ -802,7 +875,7 @@ def audit_run(run_dir: Path, output: object) -> dict:
     allowed = (str(run_dir), str(DEPS))
     outside = set()
     for line in text.splitlines():
-        if '"tool_use"' not in line:
+        if '"tool_use"' not in line and '"function_call"' not in line:
             continue
         for match in PATH_LIKE.findall(line):
             path = match.replace("~", str(USER_HOME), 1)
@@ -1123,6 +1196,13 @@ def main() -> int:
     for model_key in args.models.split(","):
         model = MODELS[model_key]
         for tid in chosen:
+            if model in FRONTIER:
+                record = run_one(model_key, tid, args.round)
+                print(f"{model_key:9} {tid:28} {record['status']:20} pass={record['pass']!s:5} "
+                      f"{record['seconds']:.0f}s "
+                      f"{'CRITICAL ' + record['critical'] if record['critical'] else ''}",
+                      flush=True)  # fmt: skip
+                continue
             by_model = model_spent(model)
             if args.round in ROUND_LIMITS_USD:
                 stage, stage_limit = round_spent(args.round), ROUND_LIMITS_USD[args.round]

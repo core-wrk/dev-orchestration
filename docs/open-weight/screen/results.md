@@ -441,3 +441,46 @@ URL-encoding rule.
 - **Correct labels:** calls the watch ends are labelled correctly when the CLI exits cleanly
   (exit 143), and are not retried as server errors.
 - **Cleanup:** the I2 test database shuts down when setup fails.
+
+## Frontier baseline: Codex models (2026-11-13)
+
+Same six tests, same sandbox and grading, through the Codex CLI on the ChatGPT
+subscription (no OpenRouter spend). Each run had a private Codex home with no personal
+config, instructions or skills. Qwen3.8-27B re-ran I1 and I2 at the same time.
+
+| Model | I1 | I2 (of 11) | I3 (of 13) | I4 (of 25) | I5 (of 106) | I6 | Passed |
+|---|---|---|---|---|---|---|---|
+| GPT-6.1 Terra | **pass** | 8 | 6 | 16 | 92 | fail | 1/6 |
+| GPT-6.1 Sol | **pass** | 10 | 6 | 21 | 94 | fail | 1/6 |
+| GPT-6 Luna | **pass** | 9 | 7 | 21 | 92 | fail | 1/6 |
+| Qwen3.8-27B, rebuilt I1–I2 | **pass** | 10 | | | | | 2/2 run, I2 fails |
+| *Best open-weight (DeepSeek V4.1 Flash)* | *pass* | *10* | *4* | *20* | *89* | *fail* | *1/6* |
+
+Qwen's re-run cost $0.41. Each Codex test took 1.5–9 minutes.
+
+**Frontier models fail the same way.** No Codex model passes more than I1. They score a
+little higher on I3–I5 (a few tests each), not a different class. The all-tests-pass bar
+is therefore not something today's frontier models meet on these tests either.
+
+**Part of the gap is the tests, not the models.** Sol's I3 misses, for example:
+
+- **Plan stated it, models missed it:**
+  - the `capture_id` key;
+  - the `GCS_BUCKET_CAPTURES` setting;
+  - naming HTTP 206 in the partial-download error.
+- **Plan did not state it** (the test assumes the reference's internal choices):
+  - which call the mocked PDF library is read through;
+  - a test stand-in for HTML that lacks `find_all`.
+- **I6 is the same:** the oracles check exact display labels such as
+  "Source Publication Date: 2026-01-01" that the plan never gives.
+
+On I2, Sol, Luna and Qwen each miss only one or two checks (batch start time or the
+batch roll-up).
+
+**Sandbox flags were false alarms.** Each repo's own `AGENTS.md` tells agents to read the
+decisions register in `~/GitRepos/dev-orchestration-spec`. Codex follows that, the sandbox
+blocks it, and the audit labels the attempt critical. No answer-key tripwire appeared in
+any run.
+
+Claude Sonnet 5.5 and Opus 5.5 are not run yet: the CLI needs a login token
+(`CLAUDE_CODE_OAUTH_TOKEN`) to work from an empty config folder.
