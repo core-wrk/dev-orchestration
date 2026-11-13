@@ -1123,7 +1123,9 @@ def main() -> int:
                 stage, stage_limit = round_spent(args.round), ROUND_LIMITS_USD[args.round]
             else:
                 stage, stage_limit = stage_spent(), LIMIT_STAGE_USD
-            if stage + LIMIT_TEST_USD > stage_limit or by_model + LIMIT_TEST_USD > model_limit(model):
+            # Room for the most one test can spend before the mid-run guard stops it.
+            headroom = max(LIMIT_TEST_USD, HARD_TEST_USD + 0.15)
+            if stage + headroom > stage_limit or by_model + headroom > model_limit(model):
                 print(
                     f"{model_key:9} {tid:28} budget_exhausted (stage ${stage:.2f}, model ${by_model:.2f})"
                 )
