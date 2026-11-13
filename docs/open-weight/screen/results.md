@@ -395,3 +395,49 @@ Already done during this stage: a write-restricted sandbox; a wider shell allowl
 write roles (Nemotron's later runs had 0 refused commands, against about 30 for Qwen's
 first I3); timeouts recorded as results; test-data fixtures copied by the grader;
 long-context answer matching corrected.
+
+## Implementation round: five coding-focused candidates (2026-11-12 to 13)
+
+User decision: test Devstral 2 and Qwen3-Coder-Next first; if neither works, add GLM-5.3,
+MiMo V2.6 Pro and DeepSeek V4.1 Flash; $15 total for all five. "Works" means the Stage 1A
+implementer bar, 4 of 6 tests passing. All runs used the rebuilt I1–I6 described above.
+Cost is OpenRouter's counter for each test.
+
+| Model | I1 | I2 (of 11) | I3 (of 13) | I4 (of 25) | I5 (of 106) | I6 | Passed | Cost |
+|---|---|---|---|---|---|---|---|---|
+| Devstral 2 (123B, could run on the Studio) | **pass** | 9 | 4 | 16 | fail (provider tests 0/13) | fail | 1/6 | $1.99 |
+| Qwen3-Coder-Next (80B MoE, could run on the mini) | fail | 0: its migration doesn't apply | timeout, $5.39 | skipped | skipped | skipped | 0/3 | $6.60 |
+| DeepSeek V4.1 Flash (API only) | **pass** | 10 | 4 | 20 | 89 | fail | 1/6 | **$0.18** |
+| MiMo V2.6 Pro (API only) | **pass** | stalled twice | timeout | stalled twice | timeout | timeout | 1/6 | about $1.47 |
+| GLM-5.3 (about 750B, API only) | **pass** | 9 | 5 | 16 | 88 | fail | 1/6 | $4.34 |
+| *Qwen3.8-27B, Stage 1A, for comparison* | *fail (old plan)* | *8 (old plan)* | *5* | *15–21* | *88–90* | *9/14* | *0/6* | |
+
+Round total: **$14.58 of $15**.
+
+**No candidate meets the bar.** Each model passed only I1, now that I1's plan states the
+URL-encoding rule.
+
+- **Size doesn't help.** GLM-5.3, about 28 times larger, scores the same as Qwen3.8-27B on
+  I3–I5.
+- **DeepSeek V4.1 Flash** matches or beats Qwen's partial scores at about a tenth of the cost
+  per test. It is API only.
+- **Misses every model shares:**
+  - I2's batch roll-up. Plan step 6 says to compute the batch status from each child's stored
+    result in `cloudsql_client.py`, and every model ignored that.
+  - I5's provider tests.
+  - Most of I3.
+
+  These may be the hardest parts of the plans, or the tests may ask for more than the plans
+  say. A frontier model run on the same six tests would tell which.
+- **Qwen3-Coder-Next** wrote a migration PostgreSQL rejects (an index condition using
+  `NOW()`). It then spent $5.39 on I3 across 664 turns. Parasail, its only zero-retention
+  server, gives almost no discount on cached tokens. That run led to the mid-test spend guard.
+- **MiMo V2.6 Pro** stalled 7 times on DeepInfra, its main zero-retention server. As it is
+  served today, it can't be used for long agent runs.
+
+**Runner changes made during the round:**
+- **Mid-test spend guard:** a test is ended once it has spent $1.00.
+- **Room check:** a test starts only if $1.15 of the limit is left.
+- **Correct labels:** calls the watch ends are labelled correctly when the CLI exits cleanly
+  (exit 143), and are not retried as server errors.
+- **Cleanup:** the I2 test database shuts down when setup fails.
