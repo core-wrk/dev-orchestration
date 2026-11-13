@@ -21,6 +21,13 @@ MODEL = "qwen/qwen3.8-27b"
 TEST_CMD = ".venv/bin/python -m pytest -q"
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No test here reads OpenRouter's counter or waits for it to settle."""
+    monkeypatch.setattr(endpoint_module, "key_usage", lambda key: None)
+    monkeypatch.setattr(endpoint_module, "_sleep", lambda seconds: None)
+
+
 def _write_request(**kwargs):
     return AgentRequest(
         role="implementation_worker",
@@ -126,6 +133,20 @@ def test_endpoint_env_routes_every_model_slot_and_blanks_the_anthropic_key():
     ):
         assert env[slot] == MODEL
     assert env["PATH"] == "/bin"
+    assert "CLAUDE_CODE_MAX_OUTPUT_TOKENS" not in env
+
+
+def test_endpoint_output_cap_reaches_the_cli_and_presets_are_accepted_as_models():
+    capped = EndpointConfig(
+        base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY",
+        max_output_tokens=16000,
+    )  # fmt: skip
+    env = endpoint_env("planner", capped, "@preset/screen-qwen", {"OPENROUTER_API_KEY": "k"})
+    assert env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "16000"
+    assert env["ANTHROPIC_MODEL"] == "@preset/screen-qwen"
+    RoleConfig(adapter="claude", model="@preset/screen-qwen", endpoint=capped)
+    with pytest.raises(ValidationError):
+        EndpointConfig(base_url="https://x.example", api_key_env="K", max_output_tokens=0)
 
 
 @pytest.mark.parametrize("environ", [{}, {"OPENROUTER_API_KEY": "  "}])
@@ -212,6 +233,50 @@ def test_routing_variant_is_priced_from_its_base_model(monkeypatch):
     usage = reprice_usage({**USAGE, "by_model": {}}, MODEL + ":floor", OPENROUTER)
     assert usage["cost_usd"] == pytest.approx(1000 * 1e-6 + 2000 * 5e-7 + 100 * 1e-5)
     assert usage["cost_source"] == "openrouter_list_price_estimate"
+
+
+def test_counter_cost_is_used_as_is_when_measured(monkeypatch):
+    monkeypatch.setattr(endpoint_module, "fetch_catalog", lambda: PRICES)
+    usage = reprice_usage(USAGE, "@preset/screen-qwen", OPENROUTER, measured=0.0421)
+    assert usage["cost_usd"] == 0.0421
+    assert usage["cost_source"] == "openrouter_key_delta"
+    assert usage["by_model"][MODEL]["cost_usd"] == 0.0421
+
+
+def test_key_spend_waits_for_the_counter_to_settle(monkeypatch):
+    readings = iter([10.0, 10.0, 10.05, 10.07, 10.07])
+    monkeypatch.setattr(endpoint_module, "key_usage", lambda key: next(readings))
+    spend = endpoint_module.KeySpend(OPENROUTER, {"OPENROUTER_API_KEY": "k"})
+    assert spend.cost() == pytest.approx(0.07)
+
+
+def test_key_spend_is_unknown_off_openrouter_or_when_the_counter_is_unreachable(monkeypatch):
+    other = EndpointConfig(base_url="https://llm.internal.example", api_key_env="K")
+    monkeypatch.setattr(endpoint_module, "key_usage", lambda key: 1.0)
+    assert endpoint_module.KeySpend(other, {"K": "k"}).cost() is None
+    monkeypatch.setattr(endpoint_module, "key_usage", lambda key: None)
+    assert endpoint_module.KeySpend(OPENROUTER, {"OPENROUTER_API_KEY": "k"}).cost() is None
+
+
+def test_run_records_the_counter_cost(monkeypatch):
+    class Done:
+        stdout = json.dumps({"result": "ok", "usage": {"output_tokens": 1}})
+        returncode = 0
+        stderr = ""
+
+    readings = iter([5.0, 5.2, 5.2])
+    monkeypatch.setattr(endpoint_module, "key_usage", lambda key: next(readings))
+    monkeypatch.setattr("dev_orchestration.adapters.claude.subprocess.run", lambda *a, **k: Done())
+    monkeypatch.setattr(
+        "dev_orchestration.adapters.claude.os.environ", {"OPENROUTER_API_KEY": "sk-or-x"}
+    )
+    result = ClaudeAdapter().run(
+        AgentRequest(
+            role="planner", prompt="p", cwd=Path("/w"), model_alias=MODEL, endpoint=OPENROUTER
+        )
+    )
+    assert result.usage["cost_usd"] == pytest.approx(0.2)
+    assert result.usage["cost_source"] == "openrouter_key_delta"
 
 
 def test_cost_is_unknown_when_the_catalog_is_unreachable_or_endpoint_is_not_openrouter(

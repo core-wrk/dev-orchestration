@@ -17,7 +17,7 @@ from dev_orchestration.adapters.base import (
     AgentTimeoutError,
     compose_prompt,
 )
-from dev_orchestration.adapters.endpoint import endpoint_env, reprice_usage
+from dev_orchestration.adapters.endpoint import KeySpend, endpoint_env, reprice_usage
 from dev_orchestration.adapters.tokens import claude_usage
 from dev_orchestration.adapters.usage import UsageObservation, launch_provider
 
@@ -189,10 +189,12 @@ class ClaudeAdapter:
         started = datetime.now(UTC)
         timeout = request.timeout_seconds or DEFAULT_TIMEOUT_SECONDS
         extra: dict = {}
+        spend = None
         if request.endpoint is not None:
             extra["env"] = endpoint_env(
                 request.role, request.endpoint, request.model_alias or "", os.environ
             )
+            spend = KeySpend(request.endpoint, os.environ)
         if request.on_process_started is None:
             try:
                 proc = subprocess.run(
@@ -258,7 +260,8 @@ class ClaudeAdapter:
             returncode = returncode or 1
         model, usage = claude_call_usage(envelope, request.model_alias)
         if request.endpoint is not None:
-            usage = reprice_usage(usage, request.model_alias or "", request.endpoint)
+            measured = spend.cost() if spend is not None else None
+            usage = reprice_usage(usage, request.model_alias or "", request.endpoint, measured)
         return AgentResult(
             provider=self.name,
             model=model,

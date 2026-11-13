@@ -149,6 +149,9 @@ class EndpointConfig(BaseModel):
 
     base_url: str
     api_key_env: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    # Largest reply the Claude CLI may ask for. Set it at or below the serving host's
+    # output limit: a request above it makes OpenRouter route to a different host.
+    max_output_tokens: int | None = Field(default=None, gt=0)
 
     model_config = {"frozen": True}
 

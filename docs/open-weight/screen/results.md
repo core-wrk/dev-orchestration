@@ -372,6 +372,25 @@ counter, not the ledger.**
 | Take cost from the counter or per-generation stats, not list prices | dev-orch `endpoint.py` | The list-price estimate was off by about 5× |
 | State URL-encoding in I1's plan; replace I2's SQL-text fake with behaviour tests; include attributes in the interface section | Test catalog | Three implementation tests measure naming more than correctness |
 
+#### Applied (2026-11-12, after the report)
+
+| Fix | What changed | Checked by |
+|---|---|---|
+| Stalled calls | `run_screen.py` watches each call's transcript. After 10 minutes with no change it ends the call. The test is recorded `stalled` and gets its one retry. | A fake CLI that writes once and hangs is ended and recorded `stalled`, and dev-orch's own process callbacks still run. |
+| Output cap | `endpoint:` takes `max_output_tokens`, passed to the CLI as `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. The screen sets it per model instead of in its wrapper. | `tests/adapters/test_endpoint.py` |
+| Preset routing | A role's `model:` may be an OpenRouter preset (`@preset/name`). The preset picks and orders the zero-retention servers. Pricing no longer needs the model's catalog entry (next row). | `tests/adapters/test_endpoint.py` |
+| Honest cost | For OpenRouter, the adapter reads the key's usage counter before each call and again once it settles after the call (at least 30 seconds, at most 2 minutes). It records the difference as `cost_source: openrouter_key_delta`. The list-price estimate is now only a fallback for when the counter can't be read. The figure is exact only when nothing else uses the same key during the call. Generation-level stats weren't usable, because OpenRouter rejects the message IDs the CLI records. | `tests/adapters/test_endpoint.py` |
+| I1 | The plan gets a clarification: "literal id" means the rule's own id, URL-encoded in the request path. | Rebuilt: fails at start, passes at reference |
+| I2 | The hidden test now runs against a real, throwaway PostgreSQL database built from the repo's own migrations. It listens on a local socket only. It replaces the reference's fake, which matched SQL text. The plan gets the result-key names that the reference uses but the plan never stated. | Rebuilt: fails at start (11 of 11 checks fail), passes at reference |
+| Interface section | Now also lists each changed class's public attributes, for example `ExtractionRun attributes: …, providers, …`. | Rebuilt I1–I6: every oracle fails at start and passes at reference |
+
+**I2 regraded under the new oracle** (earlier attempts, built before the key-name note): Qwen
+(both runs) and Nemotron each pass all 7 job-claiming checks plus the batch-start check, so 8 of
+11 checks pass. The 2 pipeline checks crashed on the key names that the note now states. The
+batch roll-up check fails for every model, a real miss of plan step 6: a batch whose child has
+failed candidates was still marked `completed`. Scores from runs before this rebuild aren't
+directly comparable to runs after it.
+
 Already done during this stage: a write-restricted sandbox; a wider shell allowlist for
 write roles (Nemotron's later runs had 0 refused commands, against about 30 for Qwen's
 first I3); timeouts recorded as results; test-data fixtures copied by the grader;

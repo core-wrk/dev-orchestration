@@ -22,13 +22,16 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -37,7 +40,12 @@ from pathlib import Path
 
 import yaml
 
-from dev_orchestration.adapters.base import AgentRequest, AgentResult, AgentTimeoutError
+from dev_orchestration.adapters.base import (
+    AgentInterruptedError,
+    AgentRequest,
+    AgentResult,
+    AgentTimeoutError,
+)
 from dev_orchestration.adapters.claude import READ_ONLY_TOOLS, ClaudeAdapter
 from dev_orchestration.adapters.registry import RoleRegistry
 from dev_orchestration.artifacts.store import RunStore
@@ -92,7 +100,16 @@ MAX_OUTPUT_TOKENS = {"nvidia/nemotron-3-super-120b-a12b": 16000}
 
 def route_for(model: str) -> str:
     return ROUTES.get(model, model + ROUTE_SUFFIX)
-ENDPOINT = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
+
+
+def endpoint_for(model: str) -> EndpointConfig:
+    return EndpointConfig(
+        base_url="https://openrouter.ai/api",
+        api_key_env="OPENROUTER_API_KEY",
+        max_output_tokens=MAX_OUTPUT_TOKENS.get(model),
+    )
+
+
 LIMIT_STAGE_USD = 18.0  # raised from 15 on 2026-11-12 (user chose option a)
 LIMIT_MODEL_USD = 5.0
 # Raised for Qwen on 2026-11-12 (user decision) so it can finish the full round.
@@ -102,7 +119,10 @@ LIMIT_MODEL_OVERRIDES = {
 }
 LIMIT_TEST_USD = 0.60
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
-MAX_RETRIES = 1
+MAX_RETRIES = 1  # provider errors and stalls only
+# A call whose transcript stays unchanged this long is ended and recorded as `stalled`.
+STALL_SECONDS = 600
+STALL_POLL_SECONDS = 15
 SMOKE = [
     "C3-088-appeal-end-to-end",
     "PL1-092-safe-rendering",
@@ -153,7 +173,7 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def make_wrapper(run_dir: Path, repo_key: str | None, max_output: int | None = None) -> Path:
+def make_wrapper(run_dir: Path, repo_key: str | None) -> Path:
     config_dir = run_dir / "claude-config"
     config_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "tmp").mkdir(exist_ok=True)
@@ -165,7 +185,6 @@ def make_wrapper(run_dir: Path, repo_key: str | None, max_output: int | None = N
         "#!/bin/sh",
         f'export CLAUDE_CONFIG_DIR="{config_dir}"',
         f'export TMPDIR="{run_dir / "tmp"}"',  # Python and Node temp files stay in the run
-        *([f'export CLAUDE_CODE_MAX_OUTPUT_TOKENS="{max_output}"'] if max_output else []),
         f'export PATH="{path_prefix}$PATH"',
         f'exec /usr/bin/sandbox-exec -f "{profile}" "{CLAUDE_BINARY}" "$@"',
     ]
@@ -218,13 +237,65 @@ class Recorder:
         return sum((r.usage or {}).get("cost_usd") or 0.0 for r in self.calls)
 
 
+class StalledError(RuntimeError):
+    """The server stopped answering: the CLI transcript stayed unchanged too long."""
+
+
+class StallWatch:
+    """Ends a call whose CLI transcript has not changed for STALL_SECONDS.
+
+    A working model keeps writing to its transcript (replies and tool results). Stage 1A's
+    longest healthy silence was 6.8 minutes; a dead request on Nemotron I5 sat 23 minutes.
+    """
+
+    def __init__(self, config_dir: Path) -> None:
+        self.config_dir = config_dir
+        self.done = threading.Event()
+        self.stalled = False
+        self.pid: int | None = None
+
+    def snapshot(self) -> tuple:
+        files = list(self.config_dir.rglob("*.jsonl"))
+        stats = [p.stat() for p in files if p.exists()]
+        return (len(stats), max((s.st_mtime for s in stats), default=0), sum(s.st_size for s in stats))
+
+    def started(self, pid: int) -> None:
+        self.pid = pid
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def finished(self) -> None:
+        self.done.set()
+
+    def _watch(self) -> None:
+        seen, changed_at = self.snapshot(), time.monotonic()
+        while not self.done.wait(STALL_POLL_SECONDS):
+            now = self.snapshot()
+            if now != seen:
+                seen, changed_at = now, time.monotonic()
+            elif time.monotonic() - changed_at >= STALL_SECONDS:
+                self.stalled = True
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(self.pid, sig)
+                    except (ProcessLookupError, PermissionError):
+                        return
+                    if self.done.wait(10):
+                        return
+                return
+
+
+def _chain(*callbacks):
+    present = [c for c in callbacks if c is not None]
+    return lambda *args: [c(*args) for c in present] and None
+
+
 class RecordingAdapter:
     """Delegates to the Claude adapter and logs every call, including failed ones."""
 
     name = "claude"
 
-    def __init__(self, inner: ClaudeAdapter, recorder: Recorder) -> None:
-        self.inner, self.recorder = inner, recorder
+    def __init__(self, inner: ClaudeAdapter, recorder: Recorder, config_dir: Path) -> None:
+        self.inner, self.recorder, self.config_dir = inner, recorder, config_dir
 
     def __getattr__(self, item):
         return getattr(self.inner, item)
@@ -233,10 +304,23 @@ class RecordingAdapter:
         return self.inner.supports(capability)
 
     def run(self, request: AgentRequest) -> AgentResult:
+        watch = StallWatch(self.config_dir)
+        request = dataclasses.replace(
+            request,
+            on_process_started=_chain(request.on_process_started, watch.started),
+            on_process_finished=_chain(request.on_process_finished, watch.finished),
+        )
         try:
             result = self.inner.run(request)
         except AgentTimeoutError:
             self.recorder.record(request, None, "timeout")
+            raise
+        except AgentInterruptedError as exc:
+            if watch.stalled:
+                self.recorder.record(request, None, "stalled")
+                raise StalledError(
+                    f"no transcript activity for {STALL_SECONDS // 60} minutes; call ended"
+                ) from exc
             raise
         self.recorder.record(request, result, "ok" if result.exit_code == 0 else "error")
         return result
@@ -422,8 +506,10 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     run_dir = prepare_run(model_key, test_id)
     recorder = Recorder(model_key, test_id, round_name)
     repo_key = test.get("repo")
-    wrapper = make_wrapper(run_dir, repo_key, MAX_OUTPUT_TOKENS.get(MODELS[model_key]))
-    adapter = RecordingAdapter(ClaudeAdapter(binary=str(wrapper)), recorder)
+    wrapper = make_wrapper(run_dir, repo_key)
+    adapter = RecordingAdapter(
+        ClaudeAdapter(binary=str(wrapper)), recorder, run_dir / "claude-config"
+    )
     model = MODELS[model_key]
     usage_before = settled_usage()
     started = time.monotonic()
@@ -437,6 +523,9 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
         status = "completed"
     except SchemaEscalation as exc:
         status, error = "invalid_output_twice", str(exc)
+    except StalledError as exc:
+        # The server stopped answering: an infrastructure fault, retried once.
+        status, error = "stalled", str(exc)
     except AgentTimeoutError as exc:
         # A model that runs out of time is a result, not an infrastructure fault: no retry.
         status, error = "timeout", str(exc)
@@ -500,7 +589,7 @@ def run_role(test: dict, run_dir: Path, adapter, model: str, recorder: Recorder)
     inputs = run_dir / "inputs"
     ctx = project_context(workspace)
     roles = {
-        role: RoleConfig(adapter="claude", model=route_for(model), endpoint=ENDPOINT,
+        role: RoleConfig(adapter="claude", model=route_for(model), endpoint=endpoint_for(model),
                          timeout_seconds=TEST_TIMEOUT_SECONDS)
         for role in ROLES
     }  # fmt: skip
@@ -609,7 +698,7 @@ def run_context(run_dir: Path, adapter, model: str) -> object:
         model_alias=route_for(model),
         allowed_tools=list(READ_ONLY_TOOLS),
         timeout_seconds=TEST_TIMEOUT_SECONDS,
-        endpoint=ENDPOINT,
+        endpoint=endpoint_for(model),
     )
     result = adapter.run(request)
     if result.exit_code != 0:
@@ -981,7 +1070,7 @@ def main() -> int:
                 continue
             for attempt in range(MAX_RETRIES + 1):
                 record = run_one(model_key, tid, args.round)
-                if record["status"] != "provider_error" or attempt == MAX_RETRIES:
+                if record["status"] not in ("provider_error", "stalled") or attempt == MAX_RETRIES:
                     break
             print(
                 f"{model_key:9} {tid:28} {record['status']:20} pass={record['pass']!s:5} "

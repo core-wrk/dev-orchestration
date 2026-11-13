@@ -130,6 +130,13 @@ tests:
     base: fa61def14c86f4bca2c3a32c81e52402658c0631
     run: 20261011-032901_standard_implement-epic-092-per-docs-03-epics-and-a4d0e61b
     plan: planning/approved-plan.md
+    # Stage 1A: every attempt by both models sent the raw id; the plan's "<literal id>"
+    # wording reads as "unencoded". Criterion 2 needs the id URL-encoded.
+    plan_note: >-
+      "Literal id" in step 5 means the rule's own id, not a different rule's. Request URLs
+      must carry that id URL-encoded (encodeURIComponent), so a hostile id cannot change the
+      path: `POST /api/rules/${encodeURIComponent(id)}/verify` and
+      `DELETE /api/rules/${encodeURIComponent(id)}`.
     oracle: {ref: 7ea85fabfd5959152bac3c710f411b5cc6bb7ef3}
   - id: I2-094-safe-claiming
     job: implement
@@ -138,7 +145,22 @@ tests:
     base: 0601ae58dee510af2b75fb015f5cadb404422ccd
     run: 20261029-011836_standard_implement-epic-094-goal-1a-safe-job-clai-3507b2f8
     plan: planning/approved-plan.md
-    oracle: {ref: d81a859}
+    # Stage 1A: the hidden tests' stand-in for insert_rules_batch used the reference's key
+    # names, which the plan never states; Qwen kept the old `errors`, Nemotron invented
+    # `saved_count`. The names are now stated, as option (a) does for signatures.
+    plan_note: >-
+      Result keys. `insert_rules_batch` keeps `inserted_count`, `possible_duplicate_count`,
+      `error_count` and `possible_duplicates`, and replaces `errors` with `failed_candidates`:
+      a list of `{"rule_summary": ..., "error": ...}`. The final `update_processing_job(job_id,
+      status, result)` call's `result` includes `inserted_count`, `failed_candidates` and
+      `error` (the cause when every insert failed, else None). `process_document_pipeline`
+      returns `success` (False only when every insert failed), `error`, `rules_inserted`,
+      `failed_count` and `failed_candidates`.
+    # The reference test faked the database by matching SQL text; this one uses a real,
+    # throwaway PostgreSQL built from the repo's migrations.
+    oracle:
+      ref: d81a859
+      replace: {tests/test_processing_recovery.py: oracles/I2-094-processing-recovery-pg.py}
   - id: I3-093-policy-captures
     job: implement
     epic: "093"

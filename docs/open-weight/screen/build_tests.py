@@ -174,6 +174,36 @@ def _python_signatures(source: str) -> dict[str, str]:
             return
         found[name] = f"{'async ' if isinstance(node, ast.AsyncFunctionDef) else ''}def {name}({ast.unparse(node.args)})"
 
+    def attributes(cls: ast.ClassDef) -> list[str]:
+        """Public instance and class attributes: `self.x = ...` in methods, `x: T` in the body."""
+        names: list[str] = []
+
+        def add(target) -> None:
+            if isinstance(target, (ast.Tuple, ast.List)):
+                for element in target.elts:
+                    add(element)
+            elif (
+                isinstance(target, ast.Attribute)
+                and isinstance(target.value, ast.Name)
+                and target.value.id == "self"
+                and not target.attr.startswith("_")
+                and target.attr not in names
+            ):
+                names.append(target.attr)
+
+        for item in cls.body:
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                if not item.target.id.startswith("_") and item.target.id not in names:
+                    names.append(item.target.id)
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in ast.walk(item):
+                    if isinstance(node, ast.Assign):
+                        for target in node.targets:
+                            add(target)
+                    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+                        add(node.target)
+        return names
+
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             describe(node)
@@ -182,6 +212,11 @@ def _python_signatures(source: str) -> dict[str, str]:
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     describe(item, node.name)
+            names = attributes(node)
+            if names:
+                found[f"{node.name}.<attributes>"] = (
+                    f"{node.name} attributes: " + ", ".join(names)
+                )
     return found
 
 
@@ -229,6 +264,9 @@ def check_oracle(test: dict, repo: Path, base: str, workspace: Path) -> dict:
     refs = REFS / test["id"]
     shutil.rmtree(refs, ignore_errors=True)
     extract(repo, ref, refs / "ref")
+    for target, source in (spec.get("replace") or {}).items():
+        # A hidden test of ours stands in for the reference's own (see catalog.yaml).
+        shutil.copy2(HERE / source, refs / "ref" / target)
     files = oracle_files(repo, base, ref)
     result = {"ref": ref, "files": files}
     if spec.get("kind") == "tests_added":
@@ -374,6 +412,10 @@ def build(test: dict) -> dict:
         draft_answer=test.get("draft_answer"),
         needs_adjudication=test.get("needs_adjudication"),
     )
+    if test.get("plan_note"):
+        # A requirement the hidden tests check but the historical plan left unstated.
+        with (inputs / "plan.md").open("a", encoding="utf-8") as handle:
+            handle.write(f"\n## Clarification (supplied with the plan for this test)\n\n{test['plan_note'].strip()}\n")
     if test.get("oracle"):
         key["oracle"] = check_oracle(test, repo, base, workspace)
         if test["job"] == "implement":
