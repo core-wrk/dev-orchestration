@@ -133,6 +133,11 @@ MAX_RETRIES = 1  # provider errors and stalls only
 # A call whose transcript stays unchanged this long is ended and recorded as `stalled`.
 STALL_SECONDS = 600
 STALL_POLL_SECONDS = 15
+# Added 2026-11-12 after Qwen3-Coder-Next spent $5.39 on one test (664 turns): a test is
+# ended mid-run once the key's counter shows it has spent this much. The counter lags
+# about 30 seconds, so the real stop point is a little higher.
+HARD_TEST_USD = 1.00
+SPEND_POLL_SECONDS = 60
 SMOKE = [
     "C3-088-appeal-end-to-end",
     "PL1-092-safe-rendering",
@@ -247,6 +252,10 @@ class Recorder:
         return sum((r.usage or {}).get("cost_usd") or 0.0 for r in self.calls)
 
 
+class OverBudgetError(RuntimeError):
+    """The test's spend passed HARD_TEST_USD while it was still running."""
+
+
 class StalledError(RuntimeError):
     """The server stopped answering: the CLI transcript stayed unchanged too long."""
 
@@ -258,10 +267,12 @@ class StallWatch:
     longest healthy silence was 6.8 minutes; a dead request on Nemotron I5 sat 23 minutes.
     """
 
-    def __init__(self, config_dir: Path) -> None:
+    def __init__(self, config_dir: Path, spend_baseline: float | None = None) -> None:
         self.config_dir = config_dir
+        self.spend_baseline = spend_baseline
         self.done = threading.Event()
         self.stalled = False
+        self.over_budget = False
         self.pid: int | None = None
 
     def snapshot(self) -> tuple:
@@ -276,21 +287,32 @@ class StallWatch:
     def finished(self) -> None:
         self.done.set()
 
+    def _end(self) -> None:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(self.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            if self.done.wait(10):
+                return
+
     def _watch(self) -> None:
         seen, changed_at = self.snapshot(), time.monotonic()
+        spend_checked = time.monotonic()
         while not self.done.wait(STALL_POLL_SECONDS):
+            if self.spend_baseline is not None and time.monotonic() - spend_checked >= SPEND_POLL_SECONDS:
+                spend_checked = time.monotonic()
+                usage = counter_usage()
+                if usage is not None and usage - self.spend_baseline > HARD_TEST_USD:
+                    self.over_budget = True
+                    self._end()
+                    return
             now = self.snapshot()
             if now != seen:
                 seen, changed_at = now, time.monotonic()
             elif time.monotonic() - changed_at >= STALL_SECONDS:
                 self.stalled = True
-                for sig in (signal.SIGTERM, signal.SIGKILL):
-                    try:
-                        os.killpg(self.pid, sig)
-                    except (ProcessLookupError, PermissionError):
-                        return
-                    if self.done.wait(10):
-                        return
+                self._end()
                 return
 
 
@@ -304,8 +326,12 @@ class RecordingAdapter:
 
     name = "claude"
 
-    def __init__(self, inner: ClaudeAdapter, recorder: Recorder, config_dir: Path) -> None:
+    def __init__(
+        self, inner: ClaudeAdapter, recorder: Recorder, config_dir: Path,
+        spend_baseline: float | None = None,
+    ) -> None:
         self.inner, self.recorder, self.config_dir = inner, recorder, config_dir
+        self.spend_baseline = spend_baseline
 
     def __getattr__(self, item):
         return getattr(self.inner, item)
@@ -314,7 +340,7 @@ class RecordingAdapter:
         return self.inner.supports(capability)
 
     def run(self, request: AgentRequest) -> AgentResult:
-        watch = StallWatch(self.config_dir)
+        watch = StallWatch(self.config_dir, self.spend_baseline)
         request = dataclasses.replace(
             request,
             on_process_started=_chain(request.on_process_started, watch.started),
@@ -326,6 +352,11 @@ class RecordingAdapter:
             self.recorder.record(request, None, "timeout")
             raise
         except AgentInterruptedError as exc:
+            if watch.over_budget:
+                self.recorder.record(request, None, "over_budget")
+                raise OverBudgetError(
+                    f"test spend passed ${HARD_TEST_USD:.2f} while running; call ended"
+                ) from exc
             if watch.stalled:
                 self.recorder.record(request, None, "stalled")
                 raise StalledError(
@@ -529,11 +560,11 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     recorder = Recorder(model_key, test_id, round_name)
     repo_key = test.get("repo")
     wrapper = make_wrapper(run_dir, repo_key)
-    adapter = RecordingAdapter(
-        ClaudeAdapter(binary=str(wrapper)), recorder, run_dir / "claude-config"
-    )
     model = MODELS[model_key]
     usage_before = settled_usage()
+    adapter = RecordingAdapter(
+        ClaudeAdapter(binary=str(wrapper)), recorder, run_dir / "claude-config", usage_before
+    )
     started = time.monotonic()
     output: object = None
     error = ""
@@ -545,6 +576,9 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
         status = "completed"
     except SchemaEscalation as exc:
         status, error = "invalid_output_twice", str(exc)
+    except OverBudgetError as exc:
+        # The model's own runaway spend is a result, not an infrastructure fault: no retry.
+        status, error = "over_budget", str(exc)
     except StalledError as exc:
         # The server stopped answering: an infrastructure fault, retried once.
         status, error = "stalled", str(exc)
