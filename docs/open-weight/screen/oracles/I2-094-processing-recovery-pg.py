@@ -46,9 +46,17 @@ PG_DIR = None
 
 
 def setUpModule():
-    global ENGINE, PG_DIR
     if PG_BIN is None:
         raise RuntimeError("PostgreSQL binaries not found; set SCREEN_PG_BIN")
+    try:
+        _start_database()
+    except BaseException:
+        tearDownModule()  # unittest skips tearDownModule when setUpModule fails
+        raise
+
+
+def _start_database():
+    global ENGINE, PG_DIR
     PG_DIR = tempfile.mkdtemp(prefix="pg", dir="/tmp")  # short path: socket names are capped
     data = os.path.join(PG_DIR, "data")
     quiet = {"check": True, "capture_output": True}
@@ -57,8 +65,11 @@ def setUpModule():
     subprocess.run([PG_BIN / "pg_ctl", "-D", data, "-o", options, "-l", os.path.join(PG_DIR, "log"),
                     "-w", "start"], **quiet)
     for migration in sorted((ROOT / "migrations").glob("*.sql")):
-        subprocess.run([PG_BIN / "psql", "-h", PG_DIR, "-U", "screen", "-d", "postgres", "-q",
-                        "-v", "ON_ERROR_STOP=1", "-f", migration], **quiet)
+        applied = subprocess.run([PG_BIN / "psql", "-h", PG_DIR, "-U", "screen", "-d", "postgres",
+                                  "-q", "-v", "ON_ERROR_STOP=1", "-f", migration],
+                                 capture_output=True, text=True)
+        if applied.returncode != 0:
+            raise RuntimeError(f"migration {migration.name} failed: {applied.stderr.strip()}")
     ENGINE = sqlalchemy.create_engine(
         "postgresql+pg8000://screen@/postgres",
         connect_args={"unix_sock": os.path.join(PG_DIR, ".s.PGSQL.5432")},
