@@ -453,6 +453,8 @@ config, instructions or skills. Qwen3.8-27B re-ran I1 and I2 at the same time.
 | GPT-6.1 Terra | **pass** | 8 | 6 | 16 | 92 | fail | 1/6 |
 | GPT-6.1 Sol | **pass** | 10 | 6 | 21 | 94 | fail | 1/6 |
 | GPT-6 Luna | **pass** | 9 | 7 | 21 | 92 | fail | 1/6 |
+| Claude Sonnet 5.5 | **pass** | 9 | **9** | 20 | 92 | fail | 1/6 |
+| Claude Opus 5.5 | **pass** | 2 (crash: missing `timezone` import) | 5 | 19 | **95** | fail | 1/6 |
 | Qwen3.8-27B, rebuilt I1–I2 | **pass** | 10 | | | | | 2/2 run, I2 fails |
 | *Best open-weight (DeepSeek V4.1 Flash)* | *pass* | *10* | *4* | *20* | *89* | *fail* | *1/6* |
 
@@ -482,5 +484,15 @@ decisions register in `~/GitRepos/dev-orchestration-spec`. Codex follows that, t
 blocks it, and the audit labels the attempt critical. No answer-key tripwire appeared in
 any run.
 
-Claude Sonnet 5.5 and Opus 5.5 are not run yet: the CLI needs a login token
-(`CLAUDE_CODE_OAUTH_TOKEN`) to work from an empty config folder.
+Claude Sonnet 5.5 and Opus 5.5 ran the same way through the Claude CLI, logged in with
+`CLAUDE_CODE_OAUTH_TOKEN` from an empty config folder. Neither passed more than I1.
+
+- **Opus I2:** its `claim_job` calls `timezone` without importing it, which crashes 6 of
+  the 11 checks. Its own tests didn't reach that path.
+- **Sonnet:** best I3 score of any model (9 of 13).
+
+**Across all five frontier models: 1 of 6 each, the same as the open-weight candidates.**
+The tests as graded can't separate frontier from open-weight models. Before the bar is
+used to choose a model, the checks that rest on details the plans don't state (mainly I3
+and I6) need rewording or removing, and models should be scored by the share of hidden
+tests they pass.
