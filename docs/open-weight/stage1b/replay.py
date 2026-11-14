@@ -47,6 +47,48 @@ ROLE_TIMEOUT_SECONDS = 1800
 # Defaults, per run. An epic that needs more is a result (over budget), not a crash.
 DEFAULT_CAP_USD = 3.0
 DEFAULT_MAX_HOURS = 3.0
+# List prices per million tokens at the pinned primary providers (DeepInfra fp8 for DeepSeek,
+# Modal for Qwen), as (uncached input, cached input, output). Cost is computed from the
+# tokens dev-orch records, so runs can go in parallel (the key's spend counter is shared).
+PRICES = {
+    "@preset/dorch-deepseek": (0.098, 0.003, 0.294),
+    "@preset/dorch-qwen": (0.04, 0.020, 2.30),
+}
+
+
+# Token-based cost ran about 30% below OpenRouter's charge on the first run ($0.166 against
+# $0.238), so spend caps use the estimate times this margin.
+COST_UPLIFT = 1.45
+
+
+def token_events(workspace: Path) -> list[dict]:
+    events = []
+    for path in workspace.glob(".ai/runs/*/events.jsonl"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("event") == "token_usage" and event.get("usage"):
+                events.append(event)
+    return events
+
+
+def token_cost(workspace: Path) -> tuple[float, dict[str, float]]:
+    """Total and per-role cost in dollars from the recorded token counts."""
+    by_role: dict[str, float] = {}
+    for event in token_events(workspace):
+        usage, model = event["usage"], event.get("model", "")
+        if model not in PRICES:
+            raise ValueError(f"no price for model {model!r}")
+        fresh, cached, out = PRICES[model]
+        tokens_in = usage.get("input_tokens", 0) + usage.get("cache_creation_tokens", 0)
+        cost = (tokens_in * fresh + usage.get("cached_input_tokens", 0) * cached
+                + usage.get("output_tokens", 0) * out) / 1e6  # fmt: skip
+        by_role[event["role"]] = by_role.get(event["role"], 0.0) + cost
+    return sum(by_role.values()), by_role
+
+
 GIT_IDENTITY = {
     "GIT_AUTHOR_NAME": "stage1b", "GIT_AUTHOR_EMAIL": "stage1b@example.invalid",
     "GIT_COMMITTER_NAME": "stage1b", "GIT_COMMITTER_EMAIL": "stage1b@example.invalid",
@@ -134,7 +176,6 @@ def run_dev_orch(
     cmd = [str(DEV_ORCH), "run", request, "--goal", EPICS[test_id].get("goal", test_id)]
     for criterion in criteria:
         cmd += ["--criterion", criterion]
-    before = rs.counter_usage()
     started = time.monotonic()
     out = (run_dir / "dev-orch.out").open("w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=workspace, env=env, stdout=out, stderr=subprocess.STDOUT,
@@ -143,7 +184,7 @@ def run_dev_orch(
     while proc.poll() is None:
         time.sleep(30)
         elapsed = time.monotonic() - started
-        spent = (rs.counter_usage() or before or 0.0) - (before or 0.0)
+        spent = token_cost(workspace)[0] * COST_UPLIFT
         if spent > cap_usd:
             ended = f"over_budget: ${spent:.2f} passed the ${cap_usd:.2f} cap"
         elif elapsed > max_hours * 3600:
@@ -156,13 +197,12 @@ def run_dev_orch(
                 os.killpg(proc.pid, signal.SIGKILL)
             break
     out.close()
-    after = rs.settled_usage()
     text = (run_dir / "dev-orch.out").read_text(encoding="utf-8")
     state = re.findall(r"^\S+: ([A-Z_]+)\s*$", text, re.MULTILINE)
     return {
         "exit_code": proc.returncode, "final_state": state[-1] if state else "NO_STATE",
         "ended_early": ended, "seconds": round(time.monotonic() - started, 1),
-        "spend_usd": round((after - before), 4) if after is not None and before is not None else None,
+        "spend_usd": round(token_cost(workspace)[0], 4),
     }  # fmt: skip
 
 
@@ -188,6 +228,9 @@ def collect(run_dir: Path, env: dict[str, str], test_id: str) -> dict:
                 continue
             counts[name] = counts.get(name, 0) + 1
     result["events"] = counts
+    total, by_role = token_cost(workspace)
+    result["token_cost_usd"] = round(total, 4)
+    result["token_cost_by_role"] = {k: round(v, 4) for k, v in by_role.items()}
     if worktrees:
         score_dir = run_dir / "score"
         shutil.rmtree(score_dir, ignore_errors=True)
