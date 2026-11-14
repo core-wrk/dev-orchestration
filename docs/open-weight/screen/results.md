@@ -1054,3 +1054,35 @@ With plan review on DeepSeek, configuration B differs from A only in the classif
 costs a few tenths of a cent per run. B has no remaining reason to exist as a separate
 configuration. Qwen's remaining role would be all-Qwen (configuration C), which is on hold until
 the cost estimate for A is firm.
+
+### Independent judgment of the clean-plan findings (GPT-6.1 Sol, 2026-11-14)
+
+Sol judged each of the 13 blocking findings that DeepSeek (11) and Qwen (2) raised on the six
+clean plans and on PR2. Each finding was judged on its own run, with the plan, the finding and
+the repository, without knowing which model wrote it or that the plan was labelled clean.
+Files: `docs/open-weight/stage1b/plan_review/judge.py` and `judgments.json`. No OpenRouter spend.
+
+| Verdict | DeepSeek (11 findings) | Qwen (2 findings) |
+|---|---|---|
+| Real defect | **7** | 0 |
+| Minor gap | 1 | 2 |
+| Not a defect | 3 | 0 |
+
+- **Most of DeepSeek's blocking findings on "clean" plans were right.** The approved 094 plan
+  never says that claiming a job sets its status to `processing`. Sol confirmed this five
+  times over (PC2 and PR2): as written, a claimed pending job stays claimable by another caller.
+  The approved 095 plan also moves `_create_message` without updating the labeling call site
+  that uses it.
+- **Two were misreadings, and one was an artifact of the test.** Both 092 findings (the rule id
+  is never URL-encoded) missed the plan's own clarification, which requires `encodeURIComponent`.
+  A PR2 finding about the batch pipeline misread step 6. The 091 finding (the engine's contract
+  files are not reachable) is real for the test as built, but I removed those files from the
+  plan-review copy of the repository, so it says nothing about the plan.
+- **Qwen's two findings were true but small.** Neither would have changed the plan.
+- **Adjusted rejection rate on clean plans.** Of DeepSeek's 10 clean-plan reviews with a
+  blocking finding, about 6 were backed by a real defect, 1 was a minor gap, 2 were
+  misreadings, and 1 was the test artifact. So DeepSeek's false-rejection rate is about 3 of 21
+  reviews (14%), against Qwen's 2 of 21 (10%) for findings that were not blocking in substance.
+  That is close, while DeepSeek names 14 of 18 planted flaws to Qwen's 10.
+- **Conclusion unchanged and stronger.** DeepSeek reviews plans. The "clean" plans were not
+  fully clean, which is also a finding about the approved plans in the epics.

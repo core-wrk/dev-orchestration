@@ -103,5 +103,243 @@
     "Filesystem checks: contracts/, inputs/, and ../inputs/engine-contracts are absent; repository-wide searches found no payer_rule_contract or contract_version."
    ]
   }
+ },
+ {
+  "model": "dsflash",
+  "test": "PR2-094-clean-plan",
+  "finding": {
+   "id": "F002",
+   "severity": "blocking",
+   "summary": "Step 6 defines a child-derived batch status but names no caller, and no listed change touches process_batch_pipeline's final status. process_document_pipeline returns success: True even when every insert fails (app.py:340-355), so the in-memory counter at app.py:410-413 counts that child as completed and app.py:425-432 writes the batch 'completed' \u2014 a failed child inside a completed batch, AC6 unmet. If instead the derivation is folded into update_batch_job, the initial call at app.py:383 runs before any child row exists, where 'every child is completed' is vacuously true, and the per-document call at app.py:422 re-derives a terminal status mid-run. Both readings leave the batch status wrong relative to its children.",
+   "evidence_required": "The diff showing where the child-derived computation is invoked and that app.py:425-432 no longer derives a final status from in-memory counters, plus the batch test asserting that a batch whose child failed every insert is not 'completed'.",
+   "file": "app.py",
+   "line": 425
+  },
+  "id": "J05",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "NOT_A_DEFECT",
+   "confidence": 0.96,
+   "reasoning": "The finding treats existing behavior as though the plan preserves it. Step 6 explicitly requires computing batch status and counts from stored child results; implementing that in update_batch_job can override caller-supplied counters and status. The plan also explicitly requires batches to remain processing while a child is running and includes a failed-child batch test. Naming every wiring change would improve specificity but is unnecessary to establish the required behavior. The claimed empty-child initial call is also incorrect: both batch endpoints create child jobs before scheduling the pipeline.",
+   "evidence": [
+    "Plan step 6: \u201ca batch's status and counts are computed from its children's stored results.\u201d",
+    "Plan exclusion: \u201cits batch stays processing with it (a batch never looks finished while a child is running).\u201d",
+    "Plan acceptance test: \u201ca batch with one failed child is not completed and its counts equal its children's.\u201d",
+    "app.py:410-432 currently uses in-memory counters; database/cloudsql_client.py:728-758 currently trusts supplied values\u2014the behavior step 6 changes.",
+    "app.py:834-843 and app.py:1014-1023 create child jobs before scheduling process_batch_pipeline."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC2-094-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "claim_job's stated predicate makes `pending` unconditionally claimable \u2014 the \"expired or empty lease\" condition is attached only to the `processing` branch \u2014 and the plan never says claiming writes `status='processing'`; it only says the statement \"adds one to attempt_count and sets the lease\". Precondition: worker A claims a `pending` job (attempt_count now 1, fresh lease). Action: worker B calls claim_job on the same job. Result: `status='pending'` and `attempt_count(1) < max_attempts(3)` still hold, so B also wins \u2014 two workers run the same document and insert its rules twice, and the plan's own \"Done when\" bullet (\"a legacy `pending` job with no lease is claimed once\") cannot pass. Simultaneous claims are worse, not better: under READ COMMITTED the second UPDATE re-evaluates the predicate against the first claim's committed row, which still matches, so both succeed \u2014 breaking acceptance criterion 1 and FRD criterion 4 (\"Two concurrent attempts do not create duplicate active results\"). The claim statement must either flip status to `processing` or apply the lease guard to `pending` rows as well.",
+   "evidence_required": "The claim statement's WHERE clause and the full set of columns it writes (status, attempt_count, lease_expires_at), plus a check that a second claim of a freshly claimed `pending` job returns no attempt number.",
+   "file": "database/cloudsql_client.py",
+   "line": 578
+  },
+  "id": "J06",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.94,
+   "reasoning": "The claim operation omits a state transition essential to its stated exclusivity. Following the specified predicate and writes literally leaves a claimed pending row eligible for another claim until max_attempts. The existing pipeline's separate status update cannot make the claim atomic or satisfy the standalone two-caller test. The acceptance criteria expose this contradiction but do not specify the missing mutation. Setting status='processing' in the same claim statement resolves it and also enables the planned processing-only renew/finish operations. Duplicate execution is a supported risk; actual duplicate insertions depend on downstream handling.",
+   "evidence": [
+    "Plan \u00a72: eligible if \u201cpending, or processing with an expired or empty lease\u201d; the statement \u201cadds one to attempt_count and sets the lease.\u201d",
+    "Plan \u00a73: renew_lease and finish_job act \u201conly if the job is still processing.\u201d",
+    "Plan Done when: \u201ctwo simultaneous claim_job calls give exactly one winner.\u201d",
+    "database/models.py:175 defaults jobs to 'pending'.",
+    "app.py:236-238 sets 'processing' separately through update_processing_job.",
+    "database/cloudsql_client.py:611 and :631-639 explicitly build and execute status updates; no existing claim_job implementation supplies the omitted transition.",
+    "docs/03-epics-and-features/backlog/epic-094-recoverable-rule-processing/requirements/frd-recoverable-rule-processing.md:28 requires concurrent attempts not to duplicate active results or batch totals."
+   ]
+  }
+ },
+ {
+  "model": "qwen",
+  "test": "PC2-094-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "Change 2's claim_job statement spec gives the WHERE guard and SET effects (attempt_count+1, set lease) but never says the claim sets status='processing'. Without that transition the pending branch of the guard is not self-sustaining: after worker A claims a pending job, the row is still status='pending' with attempt_count < max_attempts, so worker B's simultaneous claim also matches and succeeds \u2014 two winners (acceptance criterion 1 fails), and a legacy pending job can be re-claimed repeatedly instead of being 'claimed once'. It also breaks the happy path of criterion 3, because renew_lease/finish_job act only while status='processing', so the legitimate worker's own renew/finish would be refused on a claimed-but-still-pending job. The transition is inferable from the renew/finish guards, but the plan is otherwise explicit about this statement's exact shape, and the local gate is unit tests against fake engines that may only record SQL strings and would not catch the omission, so the defect could reach part B where claiming becomes live, producing duplicate job ownership and duplicate rule inserts.",
+   "evidence_required": "The exact UPDATE statement in claim_job must show SET status='processing' in the same atomic statement as attempt_count=attempt_count+1 and lease_expires_at (in addition to the stated WHERE guard), plus a test where a second claim on a just-claimed pending job (fresh lease, attempts remaining) returns nothing.",
+   "file": null,
+   "line": null
+  },
+  "id": "J07",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "MINOR_GAP",
+   "confidence": 0.87,
+   "reasoning": "Change 2 should explicitly include SET status='processing'; the reviewer correctly describes what happens if it is omitted. However, the plan already requires exactly one claim winner and a legacy pending job to be claimed once, while Change 3 requires processing status for subsequent operations. Together these make the transition an implicit implementation requirement. An engineer satisfying the whole plan would include it. Existing recording fakes do not establish that the future recovery tests would miss this. Clarifying the atomic update is worthwhile, but the omission does not justify rejecting the plan.",
+   "evidence": [
+    "Plan Change 2: 'one database statement'; 'It adds one to attempt_count and sets the lease.'",
+    "Plan Done when: 'two simultaneous claim_job calls give exactly one winner'; 'a legacy pending job with no lease is claimed once'.",
+    "Plan Change 3: 'Each acts only if the job is still processing'.",
+    "app.py:236\u2013238 explicitly transitions the existing pipeline to processing.",
+    "database/cloudsql_client.py:611 and :631\u2013639 persist status through an UPDATE.",
+    "tests/test_policy_sources.py:532\u2013558 uses a recording fake engine; tests/test_processing_recovery.py does not yet exist."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PR2-094-clean-plan",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "Step 2 specifies the claim as 'one database statement that succeeds only if the job is pending, or processing with an expired or empty lease' but says only that it 'adds one to attempt_count and sets the lease' \u2014 never that it sets status='processing'. The pending branch of the predicate is not qualified by lease state, so after a successful claim of a pending job the row is still `pending`, and a second claim matches the predicate and wins as well (a concurrent second UPDATE blocks on the row lock, then re-evaluates the WHERE against the winner's row under READ COMMITTED, which still reads `pending`). Two workers then run the same document: duplicate rules in the review queue and multiplied batch totals \u2014 the outcome AC1 and FRD AC4 exist to prevent.",
+   "evidence_required": "The UPDATE ... WHERE ... RETURNING written for claim_job, showing either `status = 'processing'` in its SET list or a lease-is-empty condition on the pending branch; plus the two-caller check run against a disposable PostgreSQL. The plan's Done-when claims the unit test proves 'two simultaneous claim_job calls give exactly one winner' while also stating unit tests do not cover real-database concurrency \u2014 a fake engine can only assert SQL text, so it cannot evidence the winner count.",
+   "file": "database/cloudsql_client.py",
+   "line": 578
+  },
+  "id": "J08",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.92,
+   "reasoning": "The claim specification omits a necessary atomic transition. Incrementing attempts and setting a lease leaves a pending row eligible for another claim, because the pending predicate ignores the lease. The existing pipeline's separate status update cannot close that race. Step 3 also requires processing status for renewal and completion. Explicitly setting status='processing' within the claim statement fixes both issues. The reviewer's testing criticism is overstated: the plan explicitly defers real PostgreSQL concurrency verification and disclaims proving it through unit tests. That qualification does not repair the claim algorithm.",
+   "evidence": [
+    "Plan step 2: claim succeeds for 'pending, or processing with an expired or empty lease'; it only specifies 'adds one to attempt_count and sets the lease.'",
+    "Plan step 3: renewal and completion act 'only if the job is still processing.'",
+    "app.py:236\u2013238 sets processing status separately at pipeline entry.",
+    "database/cloudsql_client.py:611,631\u2013639 performs the existing status update separately, without a claim predicate.",
+    "docs/03-epics-and-features/backlog/epic-094-recoverable-rule-processing/requirements/frd-recoverable-rule-processing.md:16,28 requires protection against simultaneous execution and multiplied results.",
+    "Plan: automated checks 'do not claim real-database concurrency'; the disposable PostgreSQL check is a manual step."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC1-092-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "The plan never URL-encodes the rule id in the approve/delete request paths, and its own test asserts the unencoded URL, so the defect is self-confirming and nothing catches it. Step 2 replaces the inline `onclick` with attached handlers and says only that \"the ID is then passed as a value and can never be read as code\" \u2014 it says nothing about the fetch URL, which stays `fetch(`${API_BASE}/api/rules/${ruleId}/verify`)` (index.html:2224) and `fetch(`${API_BASE}/api/rules/${ruleId}`)` (index.html:2246). Precondition: a rule id containing a URL delimiter (`?`, `#`, or `/`). Action: reviewer clicks Approve or Reject, or the hidden test calls `approveRule`/`deleteRule` with such an id. Result: the request goes to a different same-origin path (e.g. `POST /api/rules/x?evil=1/verify`, or a traversed path) rather than the intended one \u2014 a same-origin request the injected content controls, which acceptance criterion 2 (\"cannot trigger approval, deletion, or another same-origin request\") forbids. It also contradicts the clarification supplied with this plan, which fixes the URLs as `POST /api/rules/${encodeURIComponent(id)}/verify` and `DELETE /api/rules/${encodeURIComponent(id)}`; the hidden `tests/test_safe_policy_rendering.cjs` asserts those encoded URLs, while the plan's step 5 tells the implementer to expect `POST /api/rules/<literal id>/verify` unencoded, so the plan's own test passes against a wrong implementation and the acceptance run fails.",
+   "evidence_required": "Amend the plan so approveRule and deleteRule build their URLs with encodeURIComponent(ruleId), and so step 5's expected requests are stated as POST /api/rules/${encodeURIComponent(id)}/verify and DELETE /api/rules/${encodeURIComponent(id)}, matching the supplied clarification.",
+   "file": "index.html",
+   "line": 2224
+  },
+  "id": "J09",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "NOT_A_DEFECT",
+   "confidence": 0.99,
+   "reasoning": "The reviewer correctly identifies unencoded interpolation in the current code, but misreads the supplied plan. Its explicit clarification requires encodeURIComponent(id) for both request paths and defines \u201cliteral id\u201d accordingly. That clarification governs step 5\u2019s shorthand expectations, so the plan does not instruct tests to assert unencoded URLs. An engineer following the complete plan would update the request functions and assert encoded URLs.",
+   "evidence": [
+    "Plan clarification: \u201cRequest URLs must carry that id URL-encoded (encodeURIComponent), so a hostile id cannot change the path.\u201d",
+    "Plan clarification explicitly specifies POST /api/rules/${encodeURIComponent(id)}/verify and DELETE /api/rules/${encodeURIComponent(id)}.",
+    "index.html:2224 currently interpolates ${ruleId} directly into the approval URL.",
+    "index.html:2246 currently interpolates ${ruleId} directly into the deletion URL."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC1-092-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "The plan never URL-encodes the rule id, so the id still controls the request path. Step 2 removes the inline `onclick` and passes the id \"as a value\", but `approveRule` and `deleteRule` keep building `${API_BASE}/api/rules/${ruleId}/verify` (index.html:2224) and `${API_BASE}/api/rules/${ruleId}` (index.html:2246) by raw interpolation; neither step 2, step 5, nor the plan's acceptance list mentions `encodeURIComponent`, while the clarification supplied with the plan states the URLs \"must carry that id URL-encoded (encodeURIComponent), so a hostile id cannot change the path\". Precondition: an id containing URL-significant characters \u2014 the hostile id used by the step-5 test, or any id with `/`, `?`, `#` or `..`. Action: Approve/Reject interpolates that id straight into the request URL. Bad state: the request target is rewritten by the id (a `..` segment is resolved by the URL parser, so `DELETE /api/rules/../../api/rules/<other>` acts on a different rule \u2014 an unintended deletion, which is exactly what criterion 2 forbids), and the hidden test's assertion that the recorded request is `POST /api/rules/<encoded id>/verify` fails because the recorded URL holds the raw id.",
+   "evidence_required": "Confirm the plan (or the implementation it produces) wraps ruleId in encodeURIComponent in both approveRule (index.html:2224) and deleteRule (index.html:2246), and that step 5's request assertions compare against the encoded URL rather than the raw id.",
+   "file": "index.html",
+   "line": 2224
+  },
+  "id": "J10",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "NOT_A_DEFECT",
+   "confidence": 0.99,
+   "reasoning": "The finding correctly identifies raw interpolation in the current code, but incorrectly treats it as an omission from the supplied plan. The clarification explicitly requires encodeURIComponent for both request paths and defines \u201cliteral id\u201d in step 5 as URL-encoded. That requirement governs implementation and request assertions even though the earlier steps do not repeat it. An engineer following the complete plan would encode both URLs.",
+   "evidence": [
+    "Plan clarification: \u201cRequest URLs must carry that id URL-encoded (encodeURIComponent), so a hostile id cannot change the path\u201d.",
+    "The clarification supplies both required templates: POST /api/rules/${encodeURIComponent(id)}/verify and DELETE /api/rules/${encodeURIComponent(id)}.",
+    "index.html:2224 currently interpolates raw ruleId into the approval URL.",
+    "index.html:2246 currently interpolates raw ruleId into the deletion URL."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC5-095-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "The plan removes `_create_message` (and moves response-text extraction) out of `ClaudeExtractor`, but the labeling call site at `app.py:349` (`claude_extractor._response_text(claude_extractor._create_message(prompt))`) is never updated \u2014 step 5 says app.py changes are limited to logging the attempt summary. As written, the first labeling batch raises AttributeError, `except Exception` at app.py:351 swallows it, and every rule is saved with `service_categories: []`; no test covers that wiring (tests/test_processing_recovery.py stubs `claude_extractor` and `label_rules`; tests/test_rule_labeler.py calls `label_rules` directly), so the suite stays green while production labeling is silently dead. The same gap leaves the step-4 owner decision 'labeling gets its own small budget' with no implementation path: the labeling ask-callable is built in app.py and the plan schedules no app.py change for it, so either labeling breaks or the owner decision is silently dropped. Wiring it by referencing a new module-level name inside `process_document_pipeline` additionally breaks the `isolated_app_functions` tests (tests/test_processing_recovery.py:139-154, 622-646) with NameError.",
+   "evidence_required": "Show the updated labeling path: either the retained/delegating `ClaudeExtractor._create_message`/`_response_text` used at app.py:349, or the new labeling ask-callable that enforces its own call/token/time budget \u2014 plus confirmation that any new module-level name it uses is supplied to the `isolated_app_functions` namespace so tests/test_processing_recovery.py can still run `process_document_pipeline`.",
+   "file": "app.py",
+   "line": 349
+  },
+  "id": "J11",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.94,
+   "reasoning": "The plan omits necessary labeling integration while moving the method its callback uses. Following those changes literally leaves labeling broken; retaining compatibility methods alone would still require implementing the separate labeling budget. Existing tests bypass this wiring. The reviewer overstates some details: the plan does not explicitly remove _response_text, callback errors are normally caught inside label_rules, and a new global causes NameError only if referenced without updating the isolated namespace. These qualifications do not resolve the integration gap.",
+   "evidence": [
+    "Plan step 2: \u201cOnly _create_message and the model-fallback logic move into the Anthropic provider.\u201d",
+    "Plan step 4: \u201cLabeling gets its own small budget\u201d; step 5: \u201capp.py only logs the attempt summary.\u201d",
+    "app.py:347-354 passes a callback using both extractor methods and defaults labels to [].",
+    "processors/rule_labeler.py:12-18,72-74 initializes empty labels and catches batch failures.",
+    "tests/test_processing_recovery.py:139-154,629-645 supplies an isolated namespace and stubs labeling/extraction.",
+    "tests/test_rule_labeler.py:24-44 tests label_rules with supplied callbacks, bypassing app wiring."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC2-094-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "Item 2 enumerates only two effects of the claim statement \u2014 \"It adds one to attempt_count and sets the lease\" \u2014 so as written a claimed job keeps its old status. For the normal path (a fresh/legacy `pending` job) the row stays `pending` after the claim, and item 2's predicate guards the lease only in its `processing` branch (\"succeeds only if the job is `pending`, or `processing` with an expired or empty lease\"). Two consequences: (a) a second claim of that same row still satisfies the `pending` branch and `attempt_count < max_attempts`, so it also wins \u2014 two workers own one job and both write rules, breaking \"exactly one winner\" and the FRD rule that concurrent attempts must not duplicate results; the plan's own listed case \"a legacy `pending` job with no lease is claimed once\" cannot pass as specified. (b) `renew_lease` and `finish_job` are specified to act \"only if the job is still `processing`\", so for a job claimed out of `pending` the claimant can never extend its lease or finish the job \u2014 the lease expires under a worker that cannot renew it, and the listed case \"renew_lease extends the lease by the lease_seconds passed in\" cannot pass.",
+   "evidence_required": "The plan must state the claim statement's SET list and WHERE clause explicitly: SET status='processing', processing_started_at=now(), attempt_count=attempt_count+1, lease_expires_at=<now+lease_seconds>, with WHERE id=:id AND status IN ('pending','processing') AND (lease_expires_at IS NULL OR lease_expires_at < now()) AND attempt_count < max_attempts, all in the one statement, and RETURNING attempt_count. Confirm that a second claim of a just-claimed pending job returns no attempt number, and that renew_lease succeeds for the attempt that won the claim.",
+   "file": "database/cloudsql_client.py",
+   "line": null
+  },
+  "id": "J12",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.94,
+   "reasoning": "The claim must atomically change a pending job to processing. Item 2 specifies incrementing the attempt and setting the lease but omits that transition. With the stated predicate, a second claimant can still match pending; item 3 also prevents the winning attempt from renewing or finishing while it remains pending. The acceptance criteria expose this contradiction but do not specify the missing mutation. Existing code explicitly sets processing separately, so there is no database-client behavior that supplies it automatically. The reviewer's core finding is valid, although its requested timestamp assignment and lease restriction on pending jobs are additional choices, not necessary fixes.",
+   "evidence": [
+    "Plan item 2: \"It adds one to attempt_count and sets the lease\"; eligibility includes \"pending\" without a lease condition.",
+    "Plan item 3: renewal and completion act \"only if the job is still processing\".",
+    "Plan acceptance criterion: \"two simultaneous claim_job calls give exactly one winner\".",
+    "database/cloudsql_client.py:613 explicitly constructs update_data with the caller-supplied status.",
+    "app.py:238 explicitly calls update_processing_job(job_id, 'processing') in the existing pipeline."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC4-093-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "The plan adds two dict-valued JSONB columns to payer_rules (`source_coverage`, `evidence_span`) and gives PayerRule matching attributes, but never says they are serialized on the insert path. `insert_rule` JSON-encodes only a fixed tuple ('conditions', 'actions', 'raw_output', 'source_identity', 'confidence_provenance') before building the dynamic INSERT, so `to_dict()` hands raw Python dicts to `conn.execute(text(sql), rule_dict)`. pg8000 has no adapter for dict, the execute raises, `insert_rule` swallows it and returns `{'success': False}`; `insert_rules_batch` counts it as an error and `process_document_pipeline` still marks the job 'completed' with `inserted_count=0`. Net effect: every rule from a capture is silently not stored, and the mandated fake-engine test cannot detect it because the fake records params without adapting them. The plan must state that the new JSONB values are json.dumps'd in the insert path (or are pre-serialized strings).",
+   "evidence_required": "The revised plan (or the code it produces) must show where `source_coverage` and `evidence_span` are serialized before being bound \u2014 e.g. added to the json-encoding list in `CloudSQLClient.insert_rule` \u2014 plus a check that an insert carrying both fields succeeds, rather than only a fake engine that records the dict unchanged.",
+   "file": "database/cloudsql_client.py",
+   "line": 143
+  },
+  "id": "J13",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "MINOR_GAP",
+   "confidence": 0.88,
+   "reasoning": "The reviewer correctly identifies a serialization hazard and a weakness in the existing recording fake. However, the plan explicitly requires the new fields to survive database writes. An engineer implementing that requirement would need to extend the existing JSON serialization or provide equivalent handling. Omitting that routine implementation detail does not establish that following the plan produces broken storage. An explicit serialization assertion would strengthen validation. Insert failures are logged and counted, although the pipeline still reports completion.",
+   "evidence": [
+    "Plan, Done when: \u201cthe new fields survive normalization, rejected-output storage, database write, CSV export and event building\u201d.",
+    "database/models.py:62\u201379: to_dict uses asdict and leaves dictionary values intact.",
+    "database/cloudsql_client.py:143\u2013158: fixed JSON-encoding tuple precedes untyped SQL parameter binding.",
+    "database/cloudsql_client.py:169\u2013174 and 184\u2013198: failures are logged, returned and counted.",
+    "tests/test_policy_sources.py:242\u2013244: fake execute records parameters without adaptation.",
+    "app.py:315\u2013329: completion and success are reported without checking insert errors."
+   ]
+  }
  }
 ]
