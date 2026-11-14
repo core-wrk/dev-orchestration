@@ -190,3 +190,16 @@ time,round,model,test,role,input_tokens,cached_input_tokens,output_tokens,cost_u
 2026-11-14T02:42:33+00:00,roles-ds,deepseek/deepseek-v4.1-flash-1017,X2-088-32k,context_reader,36085,24322,1370,0.006308,openrouter_key_delta,65.8,0,ok
 2026-11-14T02:44:43+00:00,roles-ds,deepseek/deepseek-v4.1-flash-1017,X3-088-64k,context_reader,67966,177702,1575,0.007942,openrouter_key_delta,69.5,0,ok
 2026-11-14T02:48:05+00:00,roles-ds,deepseek/deepseek-v4.1-flash-1017,X4-088-128k,context_reader,66165,807074,9294,0.017922,openrouter_key_delta,141.1,0,ok
+2026-11-14T04:01:36+00:00,path-check,deepseek/deepseek-v4.1-flash-1017,I1-092-safe-rendering,implementation_worker,51950,3245952,41306,0.035842,openrouter_key_delta,371.7,0,ok
+2026-11-14T04:06:30+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,43747,371712,20356,0.056003,openrouter_key_delta,183.7,0,ok
+2026-11-14T04:08:08+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,12577,70400,9142,0.022938,openrouter_key_delta,97.5,0,ok
+2026-11-14T04:10:14+00:00,path-check,qwen/qwen3.8-27b,C1-081-webhook-fix,classifier,16197,0,1032,0.003021,openrouter_key_delta,64.2,0,ok
+2026-11-14T04:13:59+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,35890,99968,14688,0.037217,openrouter_key_delta,144.5,0,ok
+2026-11-14T04:15:51+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,8186,65536,10277,0.025275,openrouter_key_delta,112.0,0,ok
+2026-11-14T04:18:47+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,32768,136448,11395,0.019955,openrouter_key_delta,114.3,0,ok
+2026-11-14T04:20:16+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,9109,62528,6364,0.026546,openrouter_key_delta,89.3,0,ok
+2026-11-14T04:23:28+00:00,path-check,qwen/qwen3.8-27b,V2-094-broken,verifier,31071,52992,11726,0.029272,openrouter_key_delta,130.4,0,ok
+2026-11-14T04:25:58+00:00,path-check,qwen/qwen3.8-27b,V2-094-broken,verifier,26668,46592,8418,0.02136,openrouter_key_delta,88.9,0,ok
+2026-11-14T04:30:02+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,43344,366336,15366,0.044402,openrouter_key_delta,155.6,0,ok
+2026-11-14T04:31:13+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,3046,24832,3257,0.00811,openrouter_key_delta,71.0,0,ok
+2026-11-14T04:34:32+00:00,path-check,qwen/qwen3.8-27b,V1-092-finished,verifier,35426,87296,15183,0.038084,openrouter_key_delta,137.4,0,ok

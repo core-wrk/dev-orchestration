@@ -1,0 +1,46 @@
+# Configuration A: every role on DeepSeek V4.1 Flash (DeepInfra, then Parasail).
+# Paste this `roles:` section into the replay repository's .ai/project.yaml.
+# Routing is pinned by the OpenRouter presets (see ../results.md, Stage 1B routing).
+roles:
+  classifier:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
+  planner:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
+  plan_reviewer:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
+  plan_reconciler:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
+  implementation_worker:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
+  implementation_reviewer:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
+  verifier:
+    adapter: claude
+    model: '@preset/dorch-deepseek'
+    endpoint:
+      base_url: https://openrouter.ai/api
+      api_key_env: OPENROUTER_API_KEY
