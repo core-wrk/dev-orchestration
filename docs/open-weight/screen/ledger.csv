@@ -155,3 +155,13 @@ time,round,model,test,role,input_tokens,cached_input_tokens,output_tokens,cost_u
 2026-11-13T21:43:20+00:00,frontier,claude-opus-5-5,I4-093-whole-document,implementation_worker,90,5750156,61123,3.672417,,564.4,0,ok
 2026-11-13T21:49:03+00:00,frontier,claude-opus-5-5,I5-095-providers,implementation_worker,50,2033338,37904,1.885754,,343.1,0,ok
 2026-11-13T21:54:07+00:00,frontier,claude-opus-5-5,I6-091-contract-app,implementation_worker,76,3241121,32828,2.077474,,301.5,0,ok
+2026-11-13T23:41:22+00:00,frontier,gpt-6.1-terra,I3-093-policy-captures,implementation_worker,28984,443136,10537,,,206.6,0,ok
+2026-11-13T23:43:14+00:00,frontier,claude-sonnet-5-5,I3-093-policy-captures,implementation_worker,58,3046470,45605,1.320976,,318.3,0,ok
+2026-11-13T23:43:41+00:00,frontier,gpt-6-luna,I3-093-policy-captures,implementation_worker,94337,1895808,16929,,,344.9,0,ok
+2026-11-13T23:43:56+00:00,frontier,gpt-6.1-sol,I3-093-policy-captures,implementation_worker,41224,797824,14295,,,360.7,0,ok
+2026-11-13T23:46:09+00:00,i3-fix,deepseek/deepseek-v4.1-flash-1017,I3-093-policy-captures,implementation_worker,107895,8939008,78403,0.067533,openrouter_key_delta,452.1,0,ok
+2026-11-13T23:46:42+00:00,frontier,claude-opus-5-5,I3-093-policy-captures,implementation_worker,72,4351984,61202,3.418004,,526.2,0,ok
+2026-11-13T23:53:57+00:00,i3-fix,mistralai/devstral-2512,I3-093-policy-captures,implementation_worker,123364,5258880,38367,0.336435,openrouter_key_delta,407.2,0,ok
+2026-11-14T00:08:37+00:00,i3-fix,qwen/qwen3.8-27b,I3-093-policy-captures,implementation_worker,192290,9385024,105801,0.464859,openrouter_key_delta,819.7,0,ok
+2026-11-14T00:17:33+00:00,i3-fix,nvidia/nemotron-3-super-120b-a12b,I3-093-policy-captures,implementation_worker,10137879,0,60766,0.784647,openrouter_key_delta,474.5,0,ok
+2026-11-14T00:42:51+00:00,i3-fix,z-ai/glm-5.3,I3-093-policy-captures,implementation_worker,,,,,,,,over_budget

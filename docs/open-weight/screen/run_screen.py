@@ -153,10 +153,17 @@ LIMIT_MODEL_OVERRIDES = {
 }
 # 11 -> 12 on 2026-11-13 for the re-run on the rebuilt I1 and I2 (about $1, user request).
 LIMIT_MODEL_OVERRIDES["qwen/qwen3.8-27b"] = 12.0
+# Raised 2026-11-13 so each model can re-run I3 once after its plan gained the missing
+# capture_document contract (user asked to re-run where necessary).
+LIMIT_MODEL_OVERRIDES.update({
+    "qwen/qwen3.8-27b": 12.5,
+    "nvidia/nemotron-3-super-120b-a12b": 7.0,
+    "z-ai/glm-5.3": 6.0,
+})
 LIMIT_TEST_USD = 0.60
 # Rounds with their own total limit, measured from the key's usage when the round first ran
 # (user decision 2026-11-12: $15 for all five implementation candidates).
-ROUND_LIMITS_USD = {"impl": 15.0, "impl-qwen": 2.0}
+ROUND_LIMITS_USD = {"impl": 15.0, "impl-qwen": 2.0, "i3-fix": 3.0}
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1  # provider errors and stalls only
 # A call whose transcript stays unchanged this long is ended and recorded as `stalled`.

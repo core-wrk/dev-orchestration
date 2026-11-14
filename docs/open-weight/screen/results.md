@@ -496,3 +496,83 @@ The tests as graded can't separate frontier from open-weight models. Before the 
 used to choose a model, the checks that rest on details the plans don't state (mainly I3
 and I6) need rewording or removing, and models should be scored by the share of hidden
 tests they pass.
+
+## Fixed checks, I3 re-run and per-check scores (2026-11-13)
+
+Checks that rested on details the plans don't state were loosened or removed. Each
+change is marked "Screen:" in its oracle file and wired in through `oracle.replace` in
+`catalog.yaml`. `build_tests.py` confirmed the reference still passes and the starting
+code still fails each rebuilt test. `rescore.py` then re-graded every model's latest
+completed run, check by check, with no new model calls. I1 was not re-scored. Its
+all-or-nothing result stands: every frontier model and Qwen passed it.
+
+**What changed in the checks:**
+
+- **I2:**
+  - The batch roll-up can be reached through any public batch method.
+  - The error for "all inserts failed" only has to name the cause.
+  - The "progress update leaves the start time alone" half was dropped.
+- **I3:**
+  - The plan gained a note giving the `capture_document` contract it already implied.
+    That means the bucket API, the object paths, how `lookup` and `persist` are called,
+    and the return keys.
+  - The checks accept any page separator, any reason wording and any SQL parameter names.
+  - Capture IDs may reach the job record when the job is created or on a later update.
+  - The HTML-comment and failed-extraction checks were dropped.
+- **I4:**
+  - Character ranges may use any of the common key names.
+  - The chunk-count bound went from 6 to 10.
+  - The not-found marker may sit in any CSV column.
+  - The "ambiguous quote returns None" assertion was dropped.
+- **I5:**
+  - Budget, invalid-rule and abort errors are checked by kind, not exact wording.
+  - The Gemini key check only asks that the key travel in a header, never in the URL.
+  - Price lookup goes through the public `ask()`.
+- **I6:**
+  - Display labels and case are not checked. The browser only has to show the stored
+    values with no defaults and must not say "automated".
+  - The mapping checks that the plan doesn't support were dropped.
+
+**Re-runs.** Only I3 was re-run, because its plan changed. All ten models ran it.
+The five open-weight models cost $2.71 of the $3 round cap; the frontier runs used
+subscriptions. GLM ran out of its per-test budget ($1.06) before finishing, so its I3
+score is from its earlier run, before the note was added.
+
+**Per-check scores.** Tests passed in full are in bold. "Full" counts tests I2–I6
+passed in full.
+
+| Model | I2 | I3 | I4 | I5 | I6 | Checks | Full |
+|---|---|---|---|---|---|---|---|
+| GPT-6.1 Sol | **11/11** | 9/11 | 22/25 | 104/106 | 13/14 | 159/167 (95%) | 1 |
+| Claude Sonnet 5.5 | **11/11** | **11/11** | 23/25 | 97/106 | 13/14 | 155/167 (93%) | 2 |
+| GPT-6.1 Terra | 10/11 | 10/11 | 22/25 | 99/106 | **14/14** | 155/167 (93%) | 1 |
+| GPT-6 Luna | 9/11 | 10/11 | 22/25 | 98/106 | 12/14 | 151/167 (90%) | 0 |
+| Claude Opus 5.5 | 3/11 | 10/11 | 22/25 | 102/106 | 13/14 | 150/167 (90%) | 0 |
+| DeepSeek V4.1 Flash | 10/11 | 10/11 | 23/25 | 93/106 | 12/14 | 148/167 (89%) | 0 |
+| Qwen3.8-27B | 10/11 | 9/11 | 23/25 | 90/106 | 11/14 | 143/167 (86%) | 0 |
+| GLM-5.3 | 10/11 | 6/11 | 20/25 | 91/106 | 12/14 | 139/167 (83%) | 0 |
+| Devstral 2 | 9/11 | 8/11 | 18/25 | 88/106 | 11/14 | 134/167 (80%) | 0 |
+| Nemotron 3 Super | 8/11 | 5/11 | 19/25 | 70/106 | – | 102/153 (67%) | 0 |
+
+**The misses that remain are genuine.** Each one breaks something the plan states, or
+would fail at run time:
+
+- **I2:** the batch roll-up doesn't count child jobs or report their errors (7 models).
+  Opus's crash from the missing `timezone` import still costs it 8 checks.
+- **I3:** optional lookup filters written as `:param IS NULL` (6 models). The repo's
+  driver, pg8000, rejects that at run time. This one needs driver knowledge the plan
+  doesn't give, so it is the most arguable of the remaining checks.
+- **I4:** the `not_found` quote status is lost on CSV export (7 models). The plan names
+  `evidence.span_status`; most exporters copy only `evidence.span`.
+- **I5:**
+  - Gemini 429 and 4xx handling is missing.
+  - A run where every rule is invalid is reported as success, though the plan asks for
+    a visible failure.
+- **I6:** the validator misses the `code_combinations` violation (6 models). Some
+  browsers leave out the stored specialty.
+
+**Reading.** With the unstated details removed, the frontier models lead by a few
+points: Sol has 95% of checks and open-weight DeepSeek V4.1 Flash has 89%. Sonnet passes
+two tests in full, and Sol and Terra one each. No open-weight model passes a whole
+test from I2 to I6. The all-tests-pass bar still isn't met by any model, frontier
+included. Scoring by the share of checks passed separates the models.
