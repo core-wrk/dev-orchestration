@@ -971,3 +971,86 @@ the test file, and the worker keeps scratch files in `$TMPDIR`. Re-run results:
 4. **More runs.** The stage gates call for three repeats of the hard goals. One run per cell
    cannot separate a configuration effect from variation: A's I5 differs between its two runs
    with no framework effect.
+
+## Stage 1B version 3 and the planted-flaw plan-review test (2026-11-14)
+
+### Version 3: the repair guard
+
+The repair scope guard (commit `55de456`) reverts a repair's edits to files its findings do not
+name, makes one corrective worker call, and stops the run only if the stray edits come back.
+The three runs that had hit the repair scope stop were re-run on it, on top of the version 2
+prompts:
+
+| Run | Version 1 | Version 2 | Version 3 |
+|---|---|---|---|
+| A, I5 095 providers | escalated (repair scope) | 90/106 | **91/106**, guard fired once |
+| A, I6 091 app contract | escalated (scratch file) | escalated (repair scope) | **12/14**, guard fired once |
+| B, I3 093 captures | escalated (repair scope) | **11/11** | escalated at final verification, guard fired once |
+
+- **The guard fired in all three runs and no run stopped on repair scope.** It reverted four
+  stray knowledge-base pages (A, I6), a test file (A, I5), and a plan document, a results file and
+  a test file (B, I3). In A's I5 the reviewer also began naming the test file as its own finding
+  in later rounds, as the version 2 prompt asks.
+- **B's I3 stopped for a different reason:** final verification still rejected the change after
+  three repair rounds. The verifier kept reporting that a capture reused for identical bytes gets
+  no retrieval time, an FRD requirement the plan omitted. The same goal has now ended three ways:
+  escalated, 11/11, escalated.
+- **Cost:** about $1.2 by token estimate for the three runs.
+- **The 893-test suite passes** with the guard.
+
+Final Stage 1B table, best result per cell where re-run (all versions kept in `stage1b-runs/`):
+
+| Epic goal | A: all DeepSeek | B: DeepSeek + Qwen |
+|---|---|---|
+| I1 092 | pass | pass |
+| I2 094 | 4/11 | 2/11 |
+| I3 093 captures | 8/11 | 11/11 (v2); escalated in v1 and v3 |
+| I4 093 whole document | 20/25 | 21/25 |
+| I5 095 | 91/106 (v3); 90/106 (v2); escalated (v1) | 90/106 |
+| I6 091 | 12/14 (v3); escalated in v1 and v2 | 10/14 |
+
+### Planted-flaw plan-review test
+
+14 plans (six approved plans, six copies with one inserted flaw each, and the Stage 1A cases PR1
+and PR2) were each reviewed three times by both models through the Stage 1B presets: 84
+reviews. The answer key was checked by the owner before the run. A flaw counts as caught when a
+blocking or important finding matches the key's pattern for it.
+
+| | DeepSeek V4.1 Flash | Qwen3.8-27B |
+|---|---|---|
+| Planted flaw named, by review | **14 of 18** | 10 of 18 |
+| Planted flaw named as a blocking finding | **11 of 18** | 4 of 18 |
+| Plans where the flaw was found at least once | **6 of 6** | 5 of 6 |
+| Verdict on planted plans: changes required | 18 of 18 | 16 of 18 |
+| Clean plans (7): verdict changes required | 18 of 21 | **11 of 21** |
+| Clean plans: with a blocking finding | 10 of 21 | **2 of 21** |
+| Cost per review (token estimate) | **$0.018** | $0.063 |
+
+- **Qwen never found a flaw that DeepSeek missed.** It missed the 091 flaw (activating rules
+  immediately, which the plan itself puts out of scope) in all three reviews. DeepSeek found it in
+  one.
+- **DeepSeek is the stricter reviewer, and it costs a third as much.** It rejects more clean
+  plans, but its blocking findings on them are specific and several repeat across runs. The
+  recurring ones say the approved 094 plan never states that claiming a job sets its status to
+  processing (all three reviews of PC2 and of PR2, and one Qwen review), and that the 092 plan
+  never URL-encodes the rule id. These may be real gaps in the approved plans rather than false
+  rejections, which is the case the label "clean" cannot separate. The owner is asked to judge
+  them; the list is printed by `analyze.py`.
+- **Decision rule (fixed before the run):** keep Qwen as plan reviewer only if it catches at
+  least as many flaws as DeepSeek with no more false rejections, or catches at least two flaws
+  DeepSeek misses. Qwen does neither: it catches fewer (10 against 14 reviews) and misses none
+  that DeepSeek misses. **The rule says DeepSeek reviews plans.** How many of DeepSeek's
+  rejections are false does not change that result, because Qwen fails the first clause either
+  way.
+- **What the rule does not cover:** Qwen's lower rate of blocking findings on clean plans is a
+  real strength if those findings are false, but it comes with missing most planted flaws as
+  blocking findings (4 of 18), and a plan review that does not block is not a review.
+- **Not run:** the independence check on the six plans DeepSeek wrote in Stage 1B. It needs a
+  decision on how to match each plan to its failed checks.
+
+### Consequence for configuration B
+
+With plan review on DeepSeek, configuration B differs from A only in the classifier, which
+costs a few tenths of a cent per run. B has no remaining reason to exist as a separate
+configuration. Qwen's remaining role would be all-Qwen (configuration C), which is on hold until
+the cost estimate for A is firm.
