@@ -621,3 +621,158 @@ costs were measured by a different method, so only the implementation costs comp
 meet the bar everywhere except plan review. Neither separates itself on quality, so cost
 and speed decide: DeepSeek is faster per test and far cheaper, while Qwen can run on the
 $2,999 Mac mini and DeepSeek can't.
+
+## Cost by role, role assignment and Stage 1B routing (2026-11-13)
+
+### Tokens and cost per test, by role
+
+Averages per test from the ledger (tokens) and OpenRouter's counter (cost), for the
+comparable rounds: Qwen's smoke, full, impl-qwen and i3-fix rounds, and DeepSeek's impl,
+i3-fix and roles-ds rounds. "Input" is uncached tokens; cached tokens are listed
+separately. Qwen cells marked ~ are list-price estimates, because the counter has no figure
+for several of its early role tests.
+
+| Role (tests) | Model | Input | Cached | Output | Time | Cost per test |
+|---|---|---|---|---|---|---|
+| Classify (3) | DeepSeek | 12.6k | 10.7k | 1.4k | 90 s | $0.004 |
+| | Qwen | 27.0k | 4.0k | 1.7k | 21 s | ~$0.007 |
+| Plan (2) | DeepSeek | 28k | 65k | 9.2k | 127 s | $0.010 |
+| | Qwen | 27k | 83k | 6.2k | 80 s | ~$0.019 |
+| Plan review (2) | DeepSeek | 73k | 528k | 39.7k | 369 s | $0.032 |
+| | Qwen | 30k | 151k | 17.3k | 216 s | ~$0.043 |
+| Verify (2) | DeepSeek | 42k | 352k | 12.9k | 145 s | $0.015 |
+| | Qwen | 30k | 75k | 7.7k | 47 s | ~$0.022 |
+| Code review (6) | DeepSeek | 71k | 1.02M | 32.9k | 291 s | $0.033 |
+| | Qwen | 55k | 431k | 20.5k | 168 s | $0.061 |
+| Fix (5) | DeepSeek | 68k | 540k | 7.8k | 100 s | $0.007 |
+| | Qwen | 65k | 1.65M | 22.6k | 194 s | $0.096 |
+| Long context (4) | DeepSeek | 46k | 263k | 3.8k | 88 s | $0.009 |
+| | Qwen | 72k | 350k | 4.1k | 37 s | $0.017 |
+| Implement (7 / 13) | DeepSeek | 88k | 5.67M | 54.7k | 400 s | $0.036 |
+| | Qwen | 312k | 10.1M | 131k | 648 s | $0.30 |
+
+- Implementation is about 35% of DeepSeek's cost across a full pass and about 60% of Qwen's.
+- Qwen uses about 3.5 times the uncached input and 2.4 times the output of DeepSeek on
+  implementation, and takes about 1.6 times as long.
+- DeepSeek is cheaper than Qwen on every role. It is slower only on the small ones (classify
+  takes 90 s against Qwen's 21 s, mostly server latency).
+- One full pass of all 24 role tests plus the six implementation tests costs about $0.60 for
+  DeepSeek and about $2.90 for Qwen.
+- The ledger doesn't split fixing from implementation, so fix runs were grouped by test type.
+
+### Role assignment: what the evidence supports
+
+Cost and quality don't favour Qwen in any role. DeepSeek is cheaper everywhere and equal or
+better on quality. The case for using two models is **independence**: a different model
+reviewing the first one's work is less likely to share its blind spots. That is untested.
+Both models missed R6 (the untyped `:x IS NULL` filters). So Stage 1B tests it directly.
+
+| Configuration | DeepSeek V4.1 Flash | Qwen3.8-27B |
+|---|---|---|
+| **A: all DeepSeek** | every role | none |
+| **B: split** | plan, plan reconciler, implement, fix, code review | classify, plan review, verify |
+| *C: all Qwen (conditional)* | none | every role |
+
+- **B** is your split with one change: DeepSeek does code review, because it had no wrong
+  rejections and half the cost.
+- **Plan reconciler** isn't in your list. I assigned it to the planner's model, DeepSeek in
+  B, because it edits the plan that the planner wrote.
+- **C** runs only if A and B look promising. It tests whether dev-orch can run entirely on
+  the $2,999 Mac mini, and compares API cost with local hosting.
+- If B does no better than A in rounds to converge or defects caught, B's second model adds
+  complexity for no gain.
+
+### Cost per epic (rough)
+
+The estimate uses one goal as the unit: classify once, plan once, plan review twice,
+implement once, code review twice, fix twice, verify once.
+
+| Configuration | Per goal | Per epic of 3 goals | With 2× rework |
+|---|---|---|---|
+| A | about $0.21 | about $0.63 | about $1.3 |
+| B | about $0.24 | about $0.73 | about $1.5 |
+
+- At these figures the whole Stage 1B (two configurations, 4–5 epics each, three repeats of
+  the hard ones, about 16 runs) costs about **$10–25**.
+- These come from isolated role tests. Real epics have bigger diffs and longer histories, so
+  the first two epics will show whether to scale the estimate up.
+- **The key limit is the constraint.** The key has used about $35.07 of its $40 limit, which
+  leaves about $4.90. It needs raising before Stage 1B starts (see the console steps).
+
+### Providers with zero data retention (checked against OpenRouter's listing, 2026-11-13)
+
+OpenRouter passes through each provider's per-token price. As I understand it, its fee is a
+surcharge on credit purchases (about 5.5%), not a per-token markup, so going direct would
+save about 5% at most. The runner reaches models through OpenRouter's Anthropic-format
+endpoint. Most direct providers offer only an OpenAI-format API, so going direct would also
+need a translation layer. So we stay on OpenRouter and pin providers. DeepSeek's own API is
+not zero-retention and is out for ClaimCode material.
+
+| Model | Provider | Price per M tokens (in / out / cached) | Output limit | Speed (p50) | Uptime, 1 day | Note |
+|---|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash | **DeepInfra fp8** | $0.098 / $0.294 / $0.003 | 393k | 116 tok/s | 99.8% | Primary. Cheap, established. |
+| | **Parasail fp8** | $0.30 / $1.20 / $0.006 | 944k | 147 tok/s | 100% | Fallback. Same fp8 quantization. |
+| | Particle AI | $0.06 / $0.50 / $0.010 | 131k | 102 tok/s | 100% | Cheaper variants exist, but it is a less-known company. |
+| | Together, Fireworks | $0.30 / $1.20 / $0.006 | 944k | 175–216 tok/s | 98.8–100% | Faster, about 3× the price of DeepInfra. |
+| Qwen3.8-27B | **Modal** | $0.04 / $2.30 / $0.020 | 236k | 109 tok/s | 100% | Primary. The fastest ZDR option, and the same one used in Stage 1A. |
+| | **Near AI fp8** | $0.04 / $1.35 / $0.018 | 66k | 76 tok/s | 100% | Fallback. Cheaper output, slower. |
+| | PrimeIntellect fp8 | $0.092 / $0.657 / $0.010 | 66k | 44 tok/s | 100% | Lowest output price, but too slow: about 50 minutes of generation for an average implementation test, past the 30-minute limit. |
+| | Parasail fp8 | $0.24 / $2.20 / $0.050 | 236k | 63 tok/s | 100% | Tightest latency. |
+| | Wafer | $0.06 / $2.20 / $0.059 | 262k | – | 99.5% | Avoid: no cached-token discount. |
+
+- Qwen's cost is dominated by output tokens, which cost 2–5× more per token than DeepSeek's,
+  and by cached input. Speed matters because each test has a 30-minute limit.
+- At pinned prices, an average implementation test costs about **$0.04** on DeepInfra
+  (DeepSeek) and about **$0.45** on Modal (Qwen). Earlier Qwen runs were cheaper on average
+  because they were spread across several servers.
+- Before sending ClaimCode material to a small provider, read that provider's own terms. The
+  zero-retention flag is OpenRouter's assertion, and I haven't verified any provider's
+  terms directly.
+- The stage gates say a candidate configuration includes its provider and quantization. A
+  fallback provider therefore counts as part of the configuration. Both fallbacks above
+  match their primary's quantization where that is stated (fp8 for DeepSeek; Modal's
+  isn't published).
+
+### Stage 1B routing table
+
+| Role | A | B |
+|---|---|---|
+| Classifier | `@preset/dorch-deepseek` | `@preset/dorch-qwen` |
+| Planner | `@preset/dorch-deepseek` | `@preset/dorch-deepseek` |
+| Plan reviewer | `@preset/dorch-deepseek` | `@preset/dorch-qwen` |
+| Plan reconciler | `@preset/dorch-deepseek` | `@preset/dorch-deepseek` |
+| Implementer (and fixes) | `@preset/dorch-deepseek` | `@preset/dorch-deepseek` |
+| Implementation reviewer | `@preset/dorch-deepseek` | `@preset/dorch-deepseek` |
+| Verifier | `@preset/dorch-deepseek` | `@preset/dorch-qwen` |
+
+Preset settings (set in the OpenRouter console, per the steps below):
+
+| Preset | Model | Provider order | Allowed providers |
+|---|---|---|---|
+| `dorch-deepseek` | `deepseek/deepseek-v4.1-flash-1017` | DeepInfra, then Parasail | those two only |
+| `dorch-qwen` | `qwen/qwen3.8-27b` | Modal, then Near AI | those two only |
+
+### OpenRouter console changes
+
+1. **Account privacy settings** (openrouter.ai/settings/privacy). The zero-retention-only
+   setting was turned on in Stage 1A. Confirm it is still on. Keep the settings that allow
+   training or logging of prompts switched off.
+2. **Create the two presets** (openrouter.ai/settings/presets). In each:
+   - set the model as in the table above;
+   - set the provider **order** as in the table, and **only** those providers allowed;
+   - turn **fallbacks** on, but only within that list, so a failure moves from the first
+     provider to the second and never to an unlisted one;
+   - turn on **zero data retention only**, and set **data collection** to deny;
+   - turn on **require parameters**, so a provider that doesn't support tool calls is never
+     used.
+3. **Raise the key limit** (openrouter.ai/settings/keys) from $40 to about $60. The key has
+   used about $35. The expected Stage 1B cost is $10–25, and the extra covers retries. Make
+   sure the account has credit to cover it.
+4. **Verify the presets.** Run
+   `set -a; . ./.env; set +a; .venv/bin/python -I docs/open-weight/screen/check_presets.py`.
+   It sends one tiny request to each preset and prints the provider that answered. It
+   costs a few cents. It fails if a preset is missing or answers from an unlisted provider.
+
+The runner and dev-orch config will be pointed at these presets after the check passes. The
+older Stage 1A presets (`screen-qwen`, `screen-nemotron`) stay as they are, so the screen's
+runs remain reproducible.
