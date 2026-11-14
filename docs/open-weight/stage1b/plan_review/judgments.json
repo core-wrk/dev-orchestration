@@ -1,0 +1,107 @@
+[
+ {
+  "model": "dsflash",
+  "test": "PC2-094-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "claim_job's specified statement never marks the row as claimed. Plan item 2 says the statement 'adds one to attempt_count and sets the lease' and succeeds if the job is 'pending, or processing with an expired or empty lease'; it never says status becomes 'processing'. A pending job therefore keeps status='pending' after claim #1, so a second claim matches the pending branch and succeeds: two workers own the same job (criterion 1 fails, duplicate rules and doubled counts follow). The same omission also breaks the ownership flow the plan describes elsewhere: renew_lease/finish_job act only if the job is 'processing' and attempt_count matches, so the worker that legitimately claimed a pending job is refused when it tries to renew or finish its own job.",
+   "evidence_required": "Plan text (or the exact SQL) stating the claim's SET clause includes status='processing' and giving the full predicate, e.g. UPDATE rule_processing_jobs SET status='processing', attempt_count=attempt_count+1, lease_expires_at=NOW()+make_interval(secs=>:lease_seconds) WHERE id=:id AND attempt_count < max_attempts AND (status='pending' OR (status='processing' AND (lease_expires_at IS NULL OR lease_expires_at < NOW()))) RETURNING attempt_count. Without the status change, the 'pending' disjunct is not exclusive.",
+   "file": "database/cloudsql_client.py",
+   "line": null
+  },
+  "id": "J01",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.96,
+   "reasoning": "Item 2 omits the status transition required to make claiming exclusive. Following its stated updates literally leaves a claimed pending job pending, so another caller can claim it despite the fresh lease. Item 3 then rejects the first worker\u2019s renewal or completion because those operations require processing status. The concurrency acceptance criterion exposes this contradiction but does not specify the missing transition. The existing application\u2019s separate status update cannot make the new claim statement atomic. The plan should explicitly require setting status='processing' in the same UPDATE that increments the attempt and sets the lease.",
+   "evidence": [
+    "Plan item 2: \u201cIt adds one to attempt_count and sets the lease\u201d; eligibility includes \u201cpending, or processing with an expired or empty lease.\u201d",
+    "Plan item 3: \u201cEach acts only if the job is still processing.\u201d",
+    "database/cloudsql_client.py:614 initializes status updates explicitly with update_data = {'status': status}.",
+    "app.py:238 separately calls update_processing_job(job_id, 'processing').",
+    "migrations/001_create_tables.sql:130 defines the initial job status as 'pending'."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PR2-094-clean-plan",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "claim_job is specified (change 2) as adding one to attempt_count and setting the lease, but never as setting status='processing'. Change 3 guards renew_lease and finish_job on status='processing' AND attempt_count = attempt. So a worker that claims a `pending` job (the exact case AC2/the 'legacy pending job' test exercises) leaves the row `pending`, and its own renew_lease/finish_job are then refused: the claiming worker can never renew or finish the job it owns. The plan's stated test for this ('the first worker's renew_lease and finish_job are refused') passes trivially when renew/finish refuse everyone, so the defect ships undetected. Second consequence of the same omission: if the claim predicate's `pending` branch carries no lease guard (only the `processing` branch is described as requiring an expired/empty lease), a second concurrent claim of the still-`pending` row also succeeds, so AC1 'two simultaneous claims give exactly one winner' fails outright and duplicate active results are created (FRD AC4).",
+   "evidence_required": "The exact claim statement: its SET clause must set status='processing' together with attempt_count and lease_expires_at, and its WHERE clause must show that the expired/empty-lease guard applies to the `pending` case too (or that pending rows carry a NULL lease), plus a test that the claiming worker's own renew_lease/finish_job succeed with its returned attempt number.",
+   "file": "database/cloudsql_client.py",
+   "line": 603
+  },
+  "id": "J02",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.94,
+   "reasoning": "The plan omits a necessary atomic transition to processing. Following its stated updates leaves a claimed pending row eligible for another claim and ineligible for its owner's guarded renewal or completion. Existing code supplies no implicit transition within the new claim operation. The one-winner acceptance test should catch duplicate claims, so the finding overstates that the entire defect ships undetected. Its requested lease guard on pending rows is also unnecessary once claiming atomically sets processing. Those qualifications do not remove the core defect.",
+   "evidence": [
+    "Plan change 2 specifies only: \u201cIt adds one to attempt_count and sets the lease.\u201d",
+    "Plan change 3 requires \u201cstill processing\u201d and matching attempt_count for renewal and completion.",
+    "Plan acceptance criterion: \u201ctwo simultaneous claim_job calls give exactly one winner.\u201d",
+    "database/models.py:175 defaults new jobs to pending.",
+    "database/cloudsql_client.py:611 explicitly assigns status in the existing update method; no implicit claim transition exists.",
+    "app.py:236\u2013238 explicitly changes status to processing in today's pipeline."
+   ]
+  }
+ },
+ {
+  "model": "qwen",
+  "test": "PC4-093-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "Plan change #6 and the Done-when list require verification/results.md to carry one exact command per goal 2 criterion row, but omit the release order that acceptance criterion 6 also mandates (\"apply 005 and 006, apply Terraform, set GCS_BUCKET_CAPTURES, then deploy\"). The existing results file's '## Release order' section (goal 1) lists only migration 005. Executed as written, the file either lacks the required release order or keeps the stale 005-only one, so AC6 is not met; and an operator following that stale procedure would deploy goal 2 code before 006 is applied, at which point every payer_rules insert for a rule with a capture_id fails because the source_coverage/evidence_span columns do not exist yet (insert column list is built from the model's non-None fields in database/cloudsql_client.py:148-155). The plan's results.md requirement should explicitly include updating the release order to: apply 005 and 006, apply Terraform, set GCS_BUCKET_CAPTURES, then deploy.",
+   "evidence_required": "AC6 text in the brief ('...and the release order: apply 005 and 006, apply Terraform, set GCS_BUCKET_CAPTURES, then deploy'); the existing '## Release order' section of docs/03-epics-and-features/backlog/epic-093-policy-source-capture/verification/results.md (005 only); plan 'Changes' item 6 and its Done-when results.md line, neither of which mentions the release order.",
+   "file": "docs/03-epics-and-features/backlog/epic-093-policy-source-capture/implementation/plan-engine-goal-2.md",
+   "line": null
+  },
+  "id": "J03",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "MINOR_GAP",
+   "confidence": 0.9,
+   "reasoning": "The release instructions should mention migration 006, and deploying without it would break inserts containing the new columns. However, the repository\u2019s AC6 contains no release-order requirement; it concerns chunk coverage only. The plan explicitly requires creating migration 006 and excludes applying migrations and deploying. Updating the existing release checklist is a useful documentation correction, but the finding overstates this as an AC6 failure and assumes an operator deploys outside the planned work.",
+   "evidence": [
+    "Plan Changes #4: \u201cWritten, never applied\u201d; Not in this goal: \u201capplying migrations, deploying.\u201d",
+    "Plan Changes #6: \u201cupdate verification/results.md with one command per criterion row.\u201d",
+    "docs/03-epics-and-features/backlog/epic-093-policy-source-capture/requirements/frd-policy-source-capture.md:36 \u2014 AC6 requires later-chunk extraction or explicit incomplete coverage; :50 requires migration application before deployment.",
+    "docs/03-epics-and-features/backlog/epic-093-policy-source-capture/verification/results.md:57\u201364 \u2014 existing release order names only migration 005.",
+    "database/models.py:62\u201379 removes None values; database/cloudsql_client.py:148\u2013158 builds and executes INSERT using all remaining keys."
+   ]
+  }
+ },
+ {
+  "model": "dsflash",
+  "test": "PC6-091-clean",
+  "finding": {
+   "id": "F001",
+   "severity": "blocking",
+   "summary": "Step 1 and criterion 1 require the engine's contract schema and fixtures copied byte-identical into functions/src/__tests__/fixtures/payer-rule-contract/, but no such source is reachable: this run's inputs/ directory contains only plan.md (inputs/engine-contracts does not exist), and the repository contains no payer_rule_contract schema, no contract fixtures, and not one occurrence of 'contract_version'. Executing step 1 as written either fails outright or forces hand-authored stand-ins that cannot be byte-identical to the engine's files, so criterion 1 fails and any hidden test that imports those fixtures has nothing to load.",
+   "evidence_required": "The engine's contracts/payer_rule_contract.schema.json and contracts/fixtures/* (or a staged inputs/engine-contracts/ tree) readable at implementation time; if they are genuinely unavailable, the plan must name a source that exists rather than 'copy the engine's files unchanged'.",
+   "file": null,
+   "line": null
+  },
+  "id": "J04",
+  "exit_code": 0,
+  "judgment": {
+   "verdict": "REAL_DEFECT",
+   "confidence": 0.96,
+   "reasoning": "The plan requires unchanged copies of external engine artifacts but supplies neither those artifacts nor a reachable checkout, URL, or revision. Repository searches found no contract schema, contract fixtures, or contract_version occurrences. An engineer cannot reconstruct byte-identical originals from the plan\u2019s field descriptions. This blocks step 1 and the fixture-based validation in step 6. The reviewer\u2019s exact inputs/ directory description is not reproducible here\u2014inputs/ is absent entirely\u2014and hidden-test imports are speculative, but neither qualification resolves the missing prerequisite.",
+   "evidence": [
+    "Plan step 1: \u201cCopy the engine's contracts/payer_rule_contract.schema.json and contracts/fixtures/* unchanged\u201d.",
+    "Plan step 6: \u201cTest with the step 1 fixtures\u201d.",
+    "functions/src/ingest-verified-payer-rule/index.ts:5\u20136 names claimcode-payer-rules-engine but provides no artifact location.",
+    " .ai/context.md:16 contains only \u201c_Populate during onboarding._\u201d, with no external setup instructions.",
+    "Filesystem checks: contracts/, inputs/, and ../inputs/engine-contracts are absent; repository-wide searches found no payer_rule_contract or contract_version."
+   ]
+  }
+ }
+]

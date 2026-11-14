@@ -69,7 +69,7 @@ def lane(name: str, tests: list[str], args: argparse.Namespace) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--lanes", default="a,b")
+    parser.add_argument("--lanes", default="a")  # configuration B was retired on 2026-11-14
     parser.add_argument("--tests", default=",".join(ORDER))
     parser.add_argument("--run-cap-usd", type=float, default=3.0)
     parser.add_argument("--max-hours", type=float, default=3.0)

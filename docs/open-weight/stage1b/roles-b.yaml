@@ -1,3 +1,5 @@
+# RETIRED 2026-11-14: the planted-flaw plan-review test (results.md) found DeepSeek the better plan
+# reviewer, which leaves B differing from A only in the classifier. Kept for the record.
 # Configuration B: classify and plan review on Qwen3.8-27B (Modal, then Near AI); all other roles on DeepSeek V4.1 Flash.
 # Verify moved to DeepSeek on 2026-11-13 after Qwen failed its schema on 4 of 6 V1 runs (see ../results.md).
 # Paste this `roles:` section into the replay repository's .ai/project.yaml.
