@@ -112,6 +112,8 @@ CODEX_AUTH = USER_HOME / ".codex" / "auth.json"
 
 def provider_for(model: str) -> str:
     return FRONTIER.get(model, "claude")
+
+
 # Lowest-price zero-retention server per request (OpenRouter ":floor"); default routing
 # spread calls across servers whose cached-token prices differ up to 55-fold.
 ROUTE_SUFFIX = ":floor"
@@ -155,15 +157,24 @@ LIMIT_MODEL_OVERRIDES = {
 LIMIT_MODEL_OVERRIDES["qwen/qwen3.8-27b"] = 12.0
 # Raised 2026-11-13 so each model can re-run I3 once after its plan gained the missing
 # capture_document contract (user asked to re-run where necessary).
-LIMIT_MODEL_OVERRIDES.update({
-    "qwen/qwen3.8-27b": 16.0,  # 13.0 -> 16.0 on 2026-11-14 for the planted-flaw plan-review test (about $1.5); 12.5 -> 13.0 on 2026-11-13 for the Stage 1B preset path check (a few cents)
-    "nvidia/nemotron-3-super-120b-a12b": 7.0,
-    "z-ai/glm-5.3": 6.0,
-})
+LIMIT_MODEL_OVERRIDES.update(
+    {
+        "qwen/qwen3.8-27b": 16.0,  # 13.0 -> 16.0 on 2026-11-14 for the planted-flaw plan-review test (about $1.5); 12.5 -> 13.0 on 2026-11-13 for the Stage 1B preset path check (a few cents)
+        "nvidia/nemotron-3-super-120b-a12b": 7.0,
+        "z-ai/glm-5.3": 6.0,
+    }
+)
 LIMIT_TEST_USD = 0.60
 # Rounds with their own total limit, measured from the key's usage when the round first ran
 # (user decision 2026-11-12: $15 for all five implementation candidates).
-ROUND_LIMITS_USD = {"impl": 15.0, "impl-qwen": 2.0, "i3-fix": 3.0, "roles-ds": 2.0, "path-check": 2.0, "plan-review": 10.0}  # roles-ds: DeepSeek on the 24 non-implementation tests, 2026-11-13
+ROUND_LIMITS_USD = {
+    "impl": 15.0,
+    "impl-qwen": 2.0,
+    "i3-fix": 3.0,
+    "roles-ds": 2.0,
+    "path-check": 2.0,
+    "plan-review": 10.0,
+}  # roles-ds: DeepSeek on the 24 non-implementation tests, 2026-11-13
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1  # provider errors and stalls only
 # A call whose transcript stays unchanged this long is ended and recorded as `stalled`.
@@ -173,6 +184,11 @@ STALL_POLL_SECONDS = 15
 # ended mid-run once the key's counter shows it has spent this much. The counter lags
 # about 30 seconds, so the real stop point is a little higher.
 HARD_TEST_USD = 1.00
+# Parallel mode (set by the Stage 1B plan-review runs): the key counter is shared, so per-test spend,
+# the mid-run guard and the per-model and round budgets cannot be measured. Cost comes from tokens;
+# a key-usage ceiling replaces the budgets.
+PARALLEL = bool(os.environ.get("SCREEN_PARALLEL"))
+KEY_CEILING_USD = float(os.environ.get("SCREEN_KEY_CEILING", "56"))
 SPEND_POLL_SECONDS = 60
 SMOKE = [
     "C3-088-appeal-end-to-end",
@@ -220,8 +236,18 @@ def sandbox_profile(run_dir: Path, config_dir: Path) -> str:
     lines = ["(version 1)", "(allow default)", '(deny file-write* (subpath "/"))']
     lines += ["(allow file-write*", *(f'  (subpath "{p}")' for p in writable), ")"]
     lines += ["(deny file-read-data file-write*", *(f'  (subpath "{p}")' for p in denied), ")"]
-    lines += ["(allow file-read-data file-write*", f'  (subpath "{run_dir}")', f'  (subpath "{config_dir}")', ")"]
-    lines += ["(allow file-read-data", f'  (subpath "{DEPS}")', f'  (subpath "{CODEX_INSTALL}")', ")"]
+    lines += [
+        "(allow file-read-data file-write*",
+        f'  (subpath "{run_dir}")',
+        f'  (subpath "{config_dir}")',
+        ")",
+    ]
+    lines += [
+        "(allow file-read-data",
+        f'  (subpath "{DEPS}")',
+        f'  (subpath "{CODEX_INSTALL}")',
+        ")",
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -336,7 +362,11 @@ class StallWatch:
     def snapshot(self) -> tuple:
         files = list(self.config_dir.rglob("*.jsonl"))
         stats = [p.stat() for p in files if p.exists()]
-        return (len(stats), max((s.st_mtime for s in stats), default=0), sum(s.st_size for s in stats))
+        return (
+            len(stats),
+            max((s.st_mtime for s in stats), default=0),
+            sum(s.st_size for s in stats),
+        )
 
     def started(self, pid: int) -> None:
         self.pid = pid
@@ -358,7 +388,10 @@ class StallWatch:
         seen, changed_at = self.snapshot(), time.monotonic()
         spend_checked = time.monotonic()
         while not self.done.wait(STALL_POLL_SECONDS):
-            if self.spend_baseline is not None and time.monotonic() - spend_checked >= SPEND_POLL_SECONDS:
+            if (
+                self.spend_baseline is not None
+                and time.monotonic() - spend_checked >= SPEND_POLL_SECONDS
+            ):
                 spend_checked = time.monotonic()
                 usage = counter_usage()
                 if usage is not None and usage - self.spend_baseline > HARD_TEST_USD:
@@ -383,7 +416,10 @@ class RecordingAdapter:
     """Delegates to the Claude adapter and logs every call, including failed ones."""
 
     def __init__(
-        self, inner, recorder: Recorder, config_dir: Path,
+        self,
+        inner,
+        recorder: Recorder,
+        config_dir: Path,
         spend_baseline: float | None = None,
     ) -> None:
         self.inner, self.recorder, self.config_dir = inner, recorder, config_dir
@@ -403,6 +439,7 @@ class RecordingAdapter:
             on_process_started=_chain(request.on_process_started, watch.started),
             on_process_finished=_chain(request.on_process_finished, watch.finished),
         )
+
         def ended_by_watch(cause=None):
             # The CLI may exit cleanly (code 143) on our SIGTERM rather than die of it.
             if watch.over_budget:
@@ -495,7 +532,9 @@ def model_spent(model: str) -> float:
     """Baseline plus OpenRouter-measured cost of every test run since."""
     baseline = 0.0
     if SPEND_BASELINE_FILE.exists():
-        baseline = json.loads(SPEND_BASELINE_FILE.read_text(encoding="utf-8"))["models"].get(model, 0.0)
+        baseline = json.loads(SPEND_BASELINE_FILE.read_text(encoding="utf-8"))["models"].get(
+            model, 0.0
+        )
     total = baseline
     if RESULTS.exists():
         for row in csv.DictReader(RESULTS.open(encoding="utf-8")):
@@ -519,8 +558,12 @@ def round_spent(round_name: str) -> float:
     if now is None:
         raise RuntimeError("OpenRouter usage counter unreachable; not starting a paid test")
     if not path.exists():
-        path.write_text(json.dumps({"round": round_name, "key_usage_usd": now,
-                                    "set": datetime.now(UTC).isoformat()}), encoding="utf-8")
+        path.write_text(
+            json.dumps(
+                {"round": round_name, "key_usage_usd": now, "set": datetime.now(UTC).isoformat()}
+            ),
+            encoding="utf-8",
+        )
     return now - json.loads(path.read_text(encoding="utf-8"))["key_usage_usd"]
 
 
@@ -631,7 +674,7 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     wrapper = make_wrapper(run_dir, repo_key, model)
     frontier = model in FRONTIER
     # Frontier runs spend nothing on OpenRouter, so they skip the counter and spend guard.
-    usage_before = None if frontier else settled_usage()
+    usage_before = None if frontier or PARALLEL else settled_usage()
     inner = (
         CodexAdapter(binary=wrapper) if provider_for(model) == "codex"
         else ClaudeAdapter(binary=str(wrapper))
@@ -669,7 +712,7 @@ def run_one(model_key: str, test_id: str, round_name: str) -> dict:
     seconds = round(time.monotonic() - started, 1)
     if provider_for(model) == "codex":
         keep_newer_codex_login(config_dir_for(run_dir, model) / "auth.json")
-    usage_after = None if frontier else settled_usage()
+    usage_after = None if frontier or PARALLEL else settled_usage()
     counter_cost = (
         round(usage_after - usage_before, 4)
         if usage_before is not None and usage_after is not None
@@ -1126,7 +1169,10 @@ def check_isolation() -> int:
         ),
         ("cannot read dev-orch catalog", boxed("cat", str(HERE / "catalog.yaml")) != 0),
         ("can read its own workspace", boxed("cat", "app.py") == 0),
-        ("cannot write outside its folder", boxed("sh", "-c", "echo x > /tmp/screen-write-probe") != 0),
+        (
+            "cannot write outside its folder",
+            boxed("sh", "-c", "echo x > /tmp/screen-write-probe") != 0,
+        ),
         ("can write inside its folder", boxed("sh", "-c", "echo x > scratch-probe.txt") == 0),
         (
             "can run its own Python tests",
@@ -1220,6 +1266,14 @@ def main() -> int:
                       f"{record['seconds']:.0f}s "
                       f"{'CRITICAL ' + record['critical'] if record['critical'] else ''}",
                       flush=True)  # fmt: skip
+                continue
+            if PARALLEL:
+                if (counter_usage() or 0.0) > KEY_CEILING_USD:
+                    print(f"{model_key:9} {tid:28} stopped: key usage passed ${KEY_CEILING_USD}")
+                    return 0
+                record = run_one(model_key, tid, args.round)
+                print(f"{model_key:9} {tid:28} {record['status']:20} pass={record['pass']!s:5} "
+                      f"{record['seconds']:.0f}s", flush=True)  # fmt: skip
                 continue
             by_model = model_spent(model)
             if args.round in ROUND_LIMITS_USD:
