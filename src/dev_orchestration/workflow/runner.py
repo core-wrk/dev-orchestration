@@ -50,7 +50,6 @@ from dev_orchestration.workflow.contract import (
     is_test_path,
     load_contract,
     precheck,
-    repair_edit_violations,
     review_repair_findings,
     review_repair_scope,
     save_contract,
@@ -75,6 +74,7 @@ from dev_orchestration.workflow.plan_reuse import (
 from dev_orchestration.workflow.plan_reuse import (
     validate_source as validate_plan_review_source,
 )
+from dev_orchestration.workflow.repair_guard import guard_repair
 from dev_orchestration.workflow.retry_feedback import (
     ARTIFACT as PRIOR_FAILURES_ARTIFACT,
 )
@@ -107,6 +107,7 @@ from dev_orchestration.workflow.stages import (
     FindingIdentityAmbiguity,
     RemediationExhausted,
     classify,
+    correct_repair_scope,
     discover_dependencies,
     execute,
     plan,
@@ -1117,21 +1118,22 @@ def execute_run(
         worker_links = (repo.root, tuple(project_config.validation_links))
 
         def guarded_repair(scope, call):
-            """Run a repair worker and refuse edits beyond the files it was allowed."""
-            before = file_digests(worktree, worktree_repo.change_inventory(base_commit))
-            result = _run_worktree_stage(worktree_repo, base_commit, fence, call, worker_links)
-            stray = (
-                repair_edit_violations(
-                    worktree, before, worktree_repo.change_inventory(base_commit), scope
-                )
-                if scope is not None
-                else []
+            """Run a repair worker; revert and retry once if it edits beyond its files."""
+            return guard_repair(
+                scope,
+                call,
+                worktree=worktree,
+                inventory=lambda: worktree_repo.change_inventory(base_commit),
+                all_files=worktree_repo.worktree_files,
+                run=lambda stage_call: _run_worktree_stage(
+                    worktree_repo, base_commit, fence, stage_call, worker_links
+                ),
+                correct=lambda stray: (
+                    lambda: correct_repair_scope(
+                        registry, approved, contract, scope, stray, worktree, store
+                    )
+                ),
             )
-            if stray:
-                raise ScopeViolation(
-                    f"{scope['gate']} repair changed files it was not allowed to change: {stray}"
-                )
-            return result
 
         def repair_failed_validation(
             outcomes: list[ValidationOutcome], cycle: int, next_stage: str

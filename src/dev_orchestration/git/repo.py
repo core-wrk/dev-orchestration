@@ -189,6 +189,13 @@ class GitRepo:
                 paths.append(path)
         return sorted(set(paths))
 
+    def worktree_files(self) -> list[str]:
+        """Every file that is tracked or not ignored: what a repair snapshot must cover."""
+        out = self.run_git(
+            "ls-files", "--cached", "--others", "--exclude-standard", "-z", strip=False
+        )
+        return sorted({path for path in out.split("\0") if path})
+
     def change_inventory(
         self,
         base_ref: str,

@@ -716,6 +716,69 @@ def repair_validation(
     return result
 
 
+def correct_repair_scope(
+    registry: RoleRegistry,
+    approved_plan: str,
+    contract: dict | None,
+    repair: dict,
+    stray: list[str],
+    worktree: Path,
+    store: RunStore,
+) -> AgentResult:
+    """One more worker call after a repair edited files it was not allowed to change.
+
+    The stray edits were already reverted; the allowed edits stay. The worker is told which
+    files it may change and to say so, rather than edit, when the fix needs another file.
+    """
+    allowed = ", ".join(repair.get("files") or [])
+    reverted = ", ".join(stray)
+    note = "\n".join(
+        [
+            (
+                f"Scope correction: your previous attempt at this repair changed files it was "
+                f"not allowed to change: {reverted}. Those edits were reverted. Your edits to "
+                f"the allowed files are still in place."
+            ),
+            f"Finish the repair changing only: {allowed}.",
+            (
+                "If part of the fix needs a file outside that list, do not edit it. Say plainly "
+                "in your result which file it needs and why, and the review will raise it."
+            ),
+            f"{repair['check']}: {repair['expected']}",
+        ]
+    )
+    packet = assemble(
+        "remediation",
+        [
+            ContextRef(label=Category.APPROVED_PLAN, path=None, content=approved_plan),
+            *_contract_items(contract, repair),
+            ContextRef(label=Category.BLOCKING_FINDINGS, path=None, content=note),
+            *_prior_failures(store),
+        ],
+    )
+    request = _request(registry, "implementation_worker", store, packet, worktree)
+    result = registry.adapter_for("implementation_worker").run(request)
+    version = 1
+    while (store.root / f"execution/scope-correction-v{version}.json").exists():
+        version += 1
+    store.write_json_artifact(
+        f"execution/scope-correction-v{version}.json",
+        _agent_result_json(result),
+        immutable=True,
+    )
+    store.append_event(
+        {
+            "event": "repair_scope_corrected",
+            "gate": repair["gate"],
+            "reverted": stray,
+            "allowed": repair.get("files"),
+        }
+    )
+    if result.exit_code != 0:
+        raise AgentInvocationError(provider_failure_reason("scope correction worker", result))
+    return result
+
+
 def repair_verification(
     registry: RoleRegistry,
     approved_plan: str,

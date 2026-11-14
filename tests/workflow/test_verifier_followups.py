@@ -7,6 +7,7 @@ from dev_orchestration.adapters.base import AgentResult
 from dev_orchestration.domain.enums import RunState
 from dev_orchestration.schemas import SCHEMA_MODELS, schema_for
 from dev_orchestration.workflow.recovery import resume_run
+from dev_orchestration.workflow.reporting import read_events
 from tests.workflow import test_resume
 from tests.workflow.run_helpers import execute_run
 from tests.workflow.test_phase2 import (
@@ -147,9 +148,26 @@ def test_all_pass_rejection_over_an_unresolved_finding_gets_a_findings_repair(tm
     assert _manifest(outcome).repair_rounds["final_verification"] == 1
 
 
-def test_findings_repair_may_not_change_files_the_findings_do_not_name(tmp_path):
+def test_findings_repair_that_strays_is_reverted_and_corrected_once(tmp_path):
     def stray(request, call):
-        if call == 3:
+        if call == 3:  # the repair strays; the corrective call does not
+            (request.cwd / "src" / "other.py").write_text("y = 1\n")
+
+    outcome, adapter = _finding_run(tmp_path, extra=stray)
+
+    corrected = [
+        event
+        for event in read_events(outcome.store_root)
+        if event.get("event") == "repair_scope_corrected"
+    ]
+    assert [event["reverted"] for event in corrected] == [["src/other.py"]]
+    assert adapter.worker_calls == 4
+    assert outcome.final_state is RunState.COMPLETE_LOCAL
+
+
+def test_findings_repair_may_not_keep_changing_files_the_findings_do_not_name(tmp_path):
+    def stray(request, call):
+        if call in (3, 4):  # the repair and the corrective call both stray
             (request.cwd / "src" / "other.py").write_text("y = 1\n")
 
     outcome, _ = _finding_run(tmp_path, extra=stray)

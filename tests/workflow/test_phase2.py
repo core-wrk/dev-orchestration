@@ -14,6 +14,7 @@ from dev_orchestration.domain.enums import RunState
 from dev_orchestration.roles.loader import load_role_prompt
 from dev_orchestration.workflow import runner as runner_module
 from dev_orchestration.workflow.recovery import ResumeRefused, resume_run
+from dev_orchestration.workflow.reporting import read_events
 from dev_orchestration.workflow.scope_check import ScopeViolation
 from tests.workflow import test_resume
 from tests.workflow.run_helpers import execute_run
@@ -307,31 +308,50 @@ def test_review_rejection_naming_only_out_of_scope_files_escalates(tmp_path):
     assert _manifest(outcome).terminal_cause == "repair_scope_unsafe"
 
 
-def test_repair_that_edits_beyond_the_named_files_is_stopped(tmp_path):
-    finding = {
-        "outcome": "CHANGES_REQUIRED",
-        "findings": [
-            {
-                "id": "x",
-                "severity": "blocking",
-                "summary": "fix app",
-                "evidence_required": "fix",
-                "file": "src/app.py",
-            }
-        ],
-    }
+_FIX_APP = {
+    "outcome": "CHANGES_REQUIRED",
+    "findings": [
+        {
+            "id": "x",
+            "severity": "blocking",
+            "summary": "fix app",
+            "evidence_required": "fix",
+            "file": "src/app.py",
+        }
+    ],
+}
 
+
+def test_repair_that_edits_beyond_the_named_files_is_reverted_and_corrected_once(tmp_path):
     def stray(request, call):
-        if call == 2:
+        if call == 2:  # the first repair strays; the corrective call does not
             (request.cwd / "src" / "stray.py").write_text("z = 1\n")
 
     git = repo(tmp_path)
-    adapter = Varying(script(review=finding), extra=stray)
+    adapter = Varying(script(review=_FIX_APP), extra=stray)
+    outcome = execute_run(git, CONFIG, registry(adapter), "go", tmp_path / "wt", CRITERIA)
+
+    events = read_events(outcome.store_root)
+    corrected = [event for event in events if event.get("event") == "repair_scope_corrected"]
+    assert len(corrected) == 1
+    assert corrected[0]["reverted"] == ["src/stray.py"]
+    assert corrected[0]["allowed"] == ["src/app.py"]
+    assert _manifest(outcome).terminal_cause != "scope_violation"
+
+
+def test_repair_that_keeps_editing_beyond_the_named_files_is_stopped(tmp_path):
+    def stray(request, call):
+        if call in (2, 3):  # the first repair and the corrective call both stray
+            (request.cwd / "src" / "stray.py").write_text("z = 1\n")
+
+    git = repo(tmp_path)
+    adapter = Varying(script(review=_FIX_APP), extra=stray)
     outcome = execute_run(git, CONFIG, registry(adapter), "go", tmp_path / "wt", CRITERIA)
 
     assert outcome.final_state is RunState.ESCALATED
     assert _manifest(outcome).terminal_cause == "scope_violation"
     assert "stray.py" in (_manifest(outcome).terminal_reason or "")
+    assert "corrective retry" in (_manifest(outcome).terminal_reason or "")
 
 
 def test_review_budget_is_independent_of_a_used_verification_repair(tmp_path):

@@ -49,7 +49,6 @@ from dev_orchestration.workflow.contract import (
     is_test_path,
     load_contract,
     load_repair_scope,
-    repair_edit_violations,
     review_repair_findings,
     review_repair_scope,
     save_contract,
@@ -68,6 +67,7 @@ from dev_orchestration.workflow.plan_reuse import (
 from dev_orchestration.workflow.plan_reuse import (
     create_receipt as create_plan_review_receipt,
 )
+from dev_orchestration.workflow.repair_guard import guard_repair
 from dev_orchestration.workflow.retry_feedback import context_ref as prior_failures_context
 from dev_orchestration.workflow.runner import (
     CONTINUED_CHANGE_ARTIFACT,
@@ -112,6 +112,7 @@ from dev_orchestration.workflow.stages import (
     MAX_REMEDIATION_CYCLES,
     RemediationExhausted,
     classify,
+    correct_repair_scope,
     discover_dependencies,
     execute,
     plan,
@@ -696,22 +697,28 @@ def resume_run(
             worker_links = (repo.root, tuple(project_config.validation_links))
 
             def guarded_repair(scope, call):
-                """Run a repair worker and refuse edits beyond the files it was allowed."""
-                before = file_digests(worktree, worktree_repo.change_inventory(base))
-                result = _run_worktree_stage(worktree_repo, base, fence, call, worker_links)
-                stray = (
-                    repair_edit_violations(
-                        worktree, before, worktree_repo.change_inventory(base), scope
-                    )
-                    if scope is not None
-                    else []
+                """Run a repair worker; revert and retry once if it edits beyond its files."""
+                return guard_repair(
+                    scope,
+                    call,
+                    worktree=worktree,
+                    inventory=lambda: worktree_repo.change_inventory(base),
+                    all_files=worktree_repo.worktree_files,
+                    run=lambda stage_call: _run_worktree_stage(
+                        worktree_repo, base, fence, stage_call, worker_links
+                    ),
+                    correct=lambda stray: (
+                        lambda: correct_repair_scope(
+                            registry,
+                            _approved(store),
+                            load_contract(store, _approved(store)),
+                            scope,
+                            stray,
+                            worktree,
+                            store,
+                        )
+                    ),
                 )
-                if stray:
-                    raise ScopeViolation(
-                        f"{scope['gate']} repair changed files it was not allowed to change: "
-                        f"{stray}"
-                    )
-                return result
 
             def repair_description(gate, round_number, build):
                 """Read the description saved with the checkpoint; older checkpoints have none."""
