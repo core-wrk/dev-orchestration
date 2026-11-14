@@ -103,11 +103,11 @@ def git(cwd: Path, *args: str) -> str:
     return proc.stdout
 
 
-def prepare(config: str, test_id: str) -> Path:
+def prepare(config: str, test_id: str, label: str | None = None) -> Path:
     test = rs.catalog_entry(test_id)
     entry = EPICS[test_id]
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
-    run_dir = ROOT / config / test_id / stamp
+    run_dir = ROOT / (label or config) / test_id / stamp
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(rs.TESTS / test_id, run_dir, symlinks=True)
     workspace = run_dir / "workspace"
@@ -140,7 +140,7 @@ def prepare(config: str, test_id: str) -> Path:
     (run_dir / "home").mkdir()
     (run_dir / "tmp").mkdir(exist_ok=True)
     (run_dir / "meta.json").write_text(json.dumps({
-        "config": config, "test": test_id, "repo": test["repo"], "criteria": criteria,
+        "config": config, "label": label or config, "test": test_id, "repo": test["repo"], "criteria": criteria,
         "framework_commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True,
                                            text=True, check=False).stdout.strip(),
         "dev_orch_version": subprocess.run([str(DEV_ORCH), "--version"], capture_output=True,
@@ -263,6 +263,9 @@ def main() -> int:
     parser.add_argument(
         "--rescore", type=Path, help="re-score a finished run folder; no model calls"
     )
+    parser.add_argument(
+        "--label", help="results folder name, e.g. a-v2, when the framework changed"
+    )
     parser.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
     parser.add_argument("--max-hours", type=float, default=DEFAULT_MAX_HOURS)
     args = parser.parse_args()
@@ -282,7 +285,7 @@ def main() -> int:
     if not os.environ.get("OPENROUTER_API_KEY"):
         print("OPENROUTER_API_KEY is not set")
         return 2
-    run_dir = prepare(args.config, args.test)
+    run_dir = prepare(args.config, args.test, args.label)
     print(f"run folder: {run_dir}", flush=True)
     env = environment(run_dir, rs.catalog_entry(args.test)["repo"])
     run = run_dev_orch(run_dir, args.test, env, args.cap_usd, args.max_hours)
