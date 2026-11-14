@@ -873,3 +873,101 @@ the dependencies, and the same run re-scored as a pass.
   parallel is possible only if cost is taken from token counts instead.
 - The audit flags `~/.claude`, `~/.npm` and similar paths. The model's tools try them and the
   sandbox blocks them. No answer-key access has been seen.
+
+## Stage 1B: configuration A against configuration B (2026-11-14)
+
+Six historical goals from five epics (092, 094, 093 twice, 095, 091), each run once per
+configuration through the real `dev-orch run`, with the model planning for itself. A is
+DeepSeek V4.1 Flash in every role. B is Qwen3.8-27B for classify and plan review, DeepSeek
+for everything else (the verifier moved to DeepSeek after Qwen failed its schema on V1).
+Routing was pinned to DeepInfra (DeepSeek) and Modal (Qwen) through OpenRouter presets. Cost
+is computed from recorded tokens at list price; on the first run that was about 30% below
+OpenRouter's actual charge, so real spend is likely about 1.4 times these figures.
+
+### Results, final per epic
+
+"Version 2" re-runs used the revised reviewer and worker prompts (see below) and only ran
+where version 1 escalated. Hidden-test scores use the Stage 1A oracles.
+
+| Epic goal | A: all DeepSeek | B: DeepSeek + Qwen |
+|---|---|---|
+| I1 092 safe rendering | **pass**, 47 min, $0.17 | **pass**, 23 min, $0.16 |
+| I2 094 safe claiming | 4/11, 38 min, $0.16 | 2/11, 33 min, $0.20 |
+| I3 093 captures | 8/11, 56 min, $0.29 | v1 escalated (repair scope). **v2 pass, 11/11**, 104 min, $0.50 |
+| I4 093 whole document | 20/25, 38 min, $0.21 | 21/25, 56 min, $0.38 |
+| I5 095 providers | v1 escalated (repair scope). v2 90/106, 47 min, $0.18 | 90/106, 54 min, $0.40 |
+| I6 091 app contract | v1 escalated (scratch file). v2 escalated (repair scope) | 10/14, 41 min, $0.24 |
+
+| | A | B |
+|---|---|---|
+| Reached `COMPLETE_LOCAL` (final runs) | 5 of 6 | 6 of 6 |
+| Hidden tests all pass | 1 of 6 (I1) | 2 of 6 (I1, I3) |
+| Token-estimated cost, all runs including re-runs | $1.60 | $2.20 |
+| Escalations in version 1 | 2 (I5, I6) | 1 (I3) |
+
+All twelve version-1 runs plus the three re-runs cost about $3.8 by this estimate.
+
+### Cost by role (all runs, token estimate)
+
+| Role | A | B |
+|---|---|---|
+| Implementer | $0.85 | $0.75 |
+| Plan reviewer | $0.20 | **$0.77** (Qwen) |
+| Implementation reviewer | $0.27 | $0.32 |
+| Planner | $0.18 | $0.14 |
+| Verifier | $0.07 | $0.15 |
+| Classifier | $0.02 | $0.06 (Qwen) |
+
+Qwen on plan review costs about four times what DeepSeek does, because it writes more
+output at a higher price per token. That is the main reason B costs more than A.
+
+### The escalations and what changed in version 2
+
+Three version-1 runs escalated, from two causes:
+- **Repair scope** (A I5, B I3): a repair may change only the files its findings name, and a
+  finding names one file. The reviewer named a production file, the fix also needed a test,
+  and the worker edited the test, so dev-orch stopped the run.
+- **Scratch file** (A I6): the worker left a probe file in the repository outside the scope
+  fence.
+
+Version 2 added two prompt lines: the reviewer raises a needed test as its own finding naming
+the test file, and the worker keeps scratch files in `$TMPDIR`. Re-run results:
+- **Scratch file fix worked.** A's I6 no longer stopped for it.
+- **Reviewer fix worked in one run and not another.** In B's I3 the reviewer named the test
+  file as a separate finding in four review rounds, and the run passed all 11 checks after
+  five reviews and four verifications. In A's I6 it named only production files, the worker
+  added two new test files, and the run escalated again.
+- **A's I5 passed without a repair round** (the reviewer passed it first time), so it shows
+  nothing about the fix. Its version-1 and version-2 runs differ, which is ordinary
+  run-to-run variation.
+
+### Reading the results
+
+- **Neither configuration meets the provisional gate.** Correct completion (all independent
+  checks pass) is 1 of 6 for A and 2 of 6 for B, far below the 95% research target. With six
+  goals and one run each, these are descriptive figures, not reliability estimates.
+- **B finishes more often, and costs more.** B reached a finished state on all six goals; A on
+  five. The extra cost comes almost entirely from Qwen's plan reviews. B's second model did not
+  give a clear quality gain on the hidden tests (A is higher on I2, B on I4, I3 and I6), so
+  independence for plan review is not yet shown to be worth its cost.
+- **Self-planning is the weak spot.** On I2 both configurations score 4 and 2 of 11, against
+  9 and 10 in Stage 1A when the plan was supplied. The batch roll-up and result keys are the
+  parts the planners did not derive from the requirements.
+- **Review loops can reach a full pass.** B's I3 took five reviews and four verifications over
+  104 minutes and $0.50, and passed every check. The loops are working, but expensive.
+- **Repair scope is the main reliability risk.** Two of the three version-1 escalations and one
+  version-2 escalation were scope violations on repair.
+
+### Decisions to take
+
+1. **Repair scope fix.** The prompt change worked once and failed once. Options 2 (one
+   corrective retry after a violation) and 3 (let a repair edit test files beside an allowed
+   file) are still open. Both change dev-orch.
+2. **Whether Qwen earns its place.** At current prices it costs four times DeepSeek on plan
+   review without a measured quality gain. The independence argument needs a test on plans
+   with planted flaws, not these runs.
+3. **Configuration C (all Qwen).** Not run. Its cost on plan review and implementation would
+   be well above A, and the case for it is the Mac mini, not quality or price.
+4. **More runs.** The stage gates call for three repeats of the hard goals. One run per cell
+   cannot separate a configuration effect from variation: A's I5 differs between its two runs
+   with no framework effect.
