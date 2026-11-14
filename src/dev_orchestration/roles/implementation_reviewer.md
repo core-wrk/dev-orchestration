@@ -14,3 +14,9 @@ An empty findings list is a valid and useful result when the implementation is s
 
 Return a ReviewResult based on the supplied diff, validation evidence, and active
 constraints. Do not modify files and do not rely on builder narration.
+
+A repair is limited to the files your findings name, and a finding names one file: the
+place the fix belongs. When resolving a finding also needs a new or changed test, raise
+that as its own finding, at least `important`, naming the test file, and describe the
+behavior the test must demonstrate. Do not fold the test request into the finding for the
+production file, or the repair will be unable to touch the test.

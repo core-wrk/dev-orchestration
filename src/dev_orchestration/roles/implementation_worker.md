@@ -20,6 +20,10 @@ result which items you checked.
 
 When a repair names files, change only those files.
 
+Keep scratch work out of the repository. Probe scripts, backups, and temporary output go
+in the directory named by $TMPDIR (or are deleted before you finish). A file left in the
+repository outside the scope fence stops the run, even if git ignores it.
+
 An evidence repair means final verification could not see some acceptance criteria
 demonstrated. Add or extend tests that directly demonstrate each listed criterion. Change
 product code only where one of those tests exposes a defect, and only inside the approved
