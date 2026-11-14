@@ -3,6 +3,7 @@
 # lanes (two per model) through the Stage 1B presets. Run only after the answer key is approved.
 cd /Users/andrewodonnell/GitRepos/dev-orchestration || exit 1
 set -a; . ./.env; set +a
+export SCREEN_PARALLEL=1  # shared spend counter: cost comes from tokens
 R="--round plan-review --route dsflash=@preset/dorch-deepseek --route qwen=@preset/dorch-qwen --repeat 3"
 S=".venv/bin/python -I docs/open-weight/screen/run_screen.py"
 L=~/.dev-orchestration/open-weight-screen/stage1b-runs

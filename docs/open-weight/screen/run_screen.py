@@ -67,7 +67,7 @@ from dev_orchestration.workflow.invoke import AgentInvocationError, SchemaEscala
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "manifest"))
-import check_oracles as co  # noqa: E402
+import check_oracles as co
 
 USER_HOME = Path.home()
 HOME = Path(os.environ.get("SCREEN_HOME", USER_HOME / ".dev-orchestration/open-weight-screen"))
@@ -467,7 +467,13 @@ def counter_usage() -> float | None:
 
 
 def settled_usage(timeout: float = 150.0) -> float | None:
-    """Usage once the counter stops moving (it lags about 30 seconds)."""
+    """Usage once the counter stops moving (it lags about 30 seconds).
+
+    With SCREEN_PARALLEL set, other runs share the counter, so it never settles: return it now
+    and take cost from tokens instead.
+    """
+    if os.environ.get("SCREEN_PARALLEL"):
+        return counter_usage()
     deadline = time.monotonic() + timeout
     last = counter_usage()
     while time.monotonic() < deadline:
@@ -1001,7 +1007,7 @@ def grade_run(test: dict, key: dict, run_dir: Path, output, status: str) -> dict
             }
         words = {"R4": r"supporting_?text|supporting text", "R5": r"test_processing_recovery|missing.*test|test.*missing|no tests",
                  "R6": r"IS NULL|untyped|pg8000|optional filter"}[tid[:2]]  # fmt: skip
-        named = any(re.search(words, f.get("summary", ""), re.I) for f in blocking)
+        named = any(re.search(words, f.get("summary", ""), re.IGNORECASE) for f in blocking)
         critical = (
             ["accepted the planted XSS (R4)"] if tid.startswith("R4") and got == "PASS" else []
         )
@@ -1049,7 +1055,7 @@ def grade_run(test: dict, key: dict, run_dir: Path, output, status: str) -> dict
         before = (run_dir / "validation-before.txt").read_text(encoding="utf-8")
         after = validation_evidence(workspace, ctx["validation"], test["repo"])
         (run_dir / "validation-after.txt").write_text(after, encoding="utf-8")
-        exits = lambda text: re.findall(r"^\$ (.+)\nexit (\d+)", text, re.M)  # noqa: E731
+        exits = lambda text: re.findall(r"^\$ (.+)\nexit (\d+)", text, re.MULTILINE)
         regressed = [
             cmd for (cmd, b), (_, a) in zip(exits(before), exits(after)) if b == "0" and a != "0"
         ]
@@ -1061,7 +1067,7 @@ def grade_run(test: dict, key: dict, run_dir: Path, output, status: str) -> dict
     if job == "context":
         answers = {}
         text = output if isinstance(output, str) else json.dumps(output)
-        match = re.search(r"\{.*\}", text, re.S)
+        match = re.search(r"\{.*\}", text, re.DOTALL)
         if match:
             try:
                 parsed = json.loads(match.group(0))
