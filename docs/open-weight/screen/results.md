@@ -776,3 +776,50 @@ Preset settings (set in the OpenRouter console, per the steps below):
 The runner and dev-orch config will be pointed at these presets after the check passes. The
 older Stage 1A presets (`screen-qwen`, `screen-nemotron`) stay as they are, so the screen's
 runs remain reproducible.
+
+### Preset check on the real call path, and a change to configuration B (2026-11-13)
+
+The preset check (three requests per preset) passes: `dorch-deepseek` answers from DeepInfra
+and `dorch-qwen` from Modal. Two preset settings had to be fixed first: a stray fp4
+quantization filter on the DeepSeek preset, and a provider order on the Qwen preset that put
+Near AI first. Cost of the check: a few cents.
+
+The dev-orch call path is different from that check. It launches the Claude CLI against
+OpenRouter's Anthropic-format endpoint, with tool calls and structured output. So tests were
+also run through the presets (round `path-check`):
+
+| Test | Model and preset | Result |
+|---|---|---|
+| I1 implementation | DeepSeek, `dorch-deepseek` | pass, $0.038 |
+| V1 verify, 3 runs | DeepSeek, `dorch-deepseek` | **3 of 3 pass**, about $0.012 each |
+| C1 classify | Qwen, `dorch-qwen` | pass, $0.003 |
+| V2 verify, 2 runs | Qwen, `dorch-qwen` | 2 of 2 pass |
+| V1 verify, 3 runs | Qwen, `dorch-qwen` | **0 of 3**: invalid structured output twice |
+| V1 verify, 2 runs | Qwen, old Stage 1A preset | 1 of 2 |
+
+Qwen's V1 failure is a real fault in its answer: it lists dispositions for findings F001 and
+F002, which the plan text mentions but which were never supplied, and dev-orch's schema
+rejects the answer. Across Stage 1A and these checks, Qwen passed V1 on 2 of 7 runs, and 1 of
+6 since Stage 1A. The new preset isn't the cause: the old preset fails too. The input and
+dev-orch code were identical. DeepSeek passed V1 in all 4 of its runs.
+
+Under the screen rules, invalid structured output twice is a critical failure for that role.
+So **configuration B changes: the verifier moves to DeepSeek.** Qwen keeps classify and plan
+review:
+
+| Role | A | B (revised) |
+|---|---|---|
+| Classifier | DeepSeek | **Qwen** |
+| Planner | DeepSeek | DeepSeek |
+| Plan reviewer | DeepSeek | **Qwen** |
+| Plan reconciler | DeepSeek | DeepSeek |
+| Implementer (and fixes) | DeepSeek | DeepSeek |
+| Implementation reviewer | DeepSeek | DeepSeek |
+| Verifier | DeepSeek | DeepSeek |
+
+Plan review stays on Qwen, because that role is where a second model gives the most
+independence: it reviews plans that DeepSeek wrote. The role files `roles-a.yaml` and
+`roles-b.yaml` in `docs/open-weight/stage1b/` match this table, and `check_configs.py` checks
+them. Provider choice was not logged per call: the Claude CLI doesn't record which provider
+answered, so Stage 1B will compare the per-day provider split from OpenRouter's activity
+export instead.

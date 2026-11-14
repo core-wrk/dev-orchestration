@@ -23,9 +23,7 @@ ROLES = {
 DEEPSEEK, QWEN = "@preset/dorch-deepseek", "@preset/dorch-qwen"
 EXPECTED = {
     "roles-a.yaml": dict.fromkeys(ROLES, DEEPSEEK),
-    "roles-b.yaml": {
-        r: QWEN if r in {"classifier", "plan_reviewer", "verifier"} else DEEPSEEK for r in ROLES
-    },
+    "roles-b.yaml": {r: QWEN if r in {"classifier", "plan_reviewer"} else DEEPSEEK for r in ROLES},
 }
 
 
