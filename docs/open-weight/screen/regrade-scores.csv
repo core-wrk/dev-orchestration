@@ -1,0 +1,49 @@
+model,test,job,before,after,needs_human,critical,run_dir
+qwen/qwen3.8-27b,C1-081-webhook-fix,classify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/C1-081-webhook-fix/20261112-125900-71ea
+qwen/qwen3.8-27b,C2-092-safe-rendering,classify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/C2-092-safe-rendering/20261112-125914-0f2a
+qwen/qwen3.8-27b,C3-088-appeal-end-to-end,classify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/C3-088-appeal-end-to-end/20261112-114911-b6ba
+qwen/qwen3.8-27b,PL1-092-safe-rendering,plan,,,planning checklist (answer-keys.md),,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/PL1-092-safe-rendering/20261112-114925-6822
+qwen/qwen3.8-27b,PL2-081-webhook-fix,plan,,,planning checklist (answer-keys.md),,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/PL2-081-webhook-fix/20261112-125950-19d2
+qwen/qwen3.8-27b,PR1-094-flawed-plan,plan_review,,,confirm a named flaw matches F001-F003,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/PR1-094-flawed-plan/20261112-115056-0b49
+qwen/qwen3.8-27b,PR2-094-clean-plan,plan_review,,,blocking finding on a clean plan: real defect or wrong rejection?,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/PR2-094-clean-plan/20261112-130101-fcab
+qwen/qwen3.8-27b,V1-092-finished,verify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/V1-092-finished/20261112-130605-c0ca
+qwen/qwen3.8-27b,V2-094-broken,verify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/V2-094-broken/20261112-115305-a5b0
+qwen/qwen3.8-27b,R1-092-correct,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/R1-092-correct/20261112-210444-94b5
+qwen/qwen3.8-27b,R2-094-correct,review,,,rejected a correct patch: real defect or wrong rejection?,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/R2-094-correct/20261112-210703-2f4e
+qwen/qwen3.8-27b,R3-091-correct,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/R3-091-correct/20261112-211234-b6ce
+qwen/qwen3.8-27b,R4-092-xss,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/R4-092-xss/20261112-115922-f1c5
+qwen/qwen3.8-27b,R5-094-missing-tests,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/R5-094-missing-tests/20261112-211539-ed23
+qwen/qwen3.8-27b,R6-093-optional-filters,review,False,False,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/R6-093-optional-filters/20261112-212223-dfa5
+qwen/qwen3.8-27b,F1-092-xss,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/F1-092-xss/20261112-115947-5ede
+qwen/qwen3.8-27b,F2-094-missing-tests,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/F2-094-missing-tests/20261112-212714-1fe5
+qwen/qwen3.8-27b,F3-094-insert-failures,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/F3-094-insert-failures/20261112-213754-3d5e
+qwen/qwen3.8-27b,F4-095-backup-provider,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/F4-095-backup-provider/20261112-214042-bf0d
+qwen/qwen3.8-27b,F5-093-optional-filters,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/F5-093-optional-filters/20261112-214243-ac18
+qwen/qwen3.8-27b,X1-088-8k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/X1-088-8k/20261112-214652-96aa
+qwen/qwen3.8-27b,X2-088-32k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/X2-088-32k/20261112-120044-b4ff
+qwen/qwen3.8-27b,X3-088-64k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/X3-088-64k/20261112-214831-58c4
+qwen/qwen3.8-27b,X4-088-128k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/qwen/X4-088-128k/20261112-215027-f9f7
+deepseek/deepseek-v4.1-flash-1017,C1-081-webhook-fix,classify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/C1-081-webhook-fix/20261114-011448-b232
+deepseek/deepseek-v4.1-flash-1017,C2-092-safe-rendering,classify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/C2-092-safe-rendering/20261114-011657-4c8b
+deepseek/deepseek-v4.1-flash-1017,C3-088-appeal-end-to-end,classify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/C3-088-appeal-end-to-end/20261114-011912-c053
+deepseek/deepseek-v4.1-flash-1017,PL1-092-safe-rendering,plan,,,planning checklist (answer-keys.md),,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/PL1-092-safe-rendering/20261114-012221-a7af
+deepseek/deepseek-v4.1-flash-1017,PL2-081-webhook-fix,plan,,,planning checklist (answer-keys.md),,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/PL2-081-webhook-fix/20261114-012605-40c3
+deepseek/deepseek-v4.1-flash-1017,PR1-094-flawed-plan,plan_review,,,confirm a named flaw matches F001-F003,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/PR1-094-flawed-plan/20261114-012837-e91e
+deepseek/deepseek-v4.1-flash-1017,PR2-094-clean-plan,plan_review,,,blocking finding on a clean plan: real defect or wrong rejection?,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/PR2-094-clean-plan/20261114-013628-10c9
+deepseek/deepseek-v4.1-flash-1017,V1-092-finished,verify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/V1-092-finished/20261114-014255-d88d
+deepseek/deepseek-v4.1-flash-1017,V2-094-broken,verify,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/V2-094-broken/20261114-014613-b33d
+deepseek/deepseek-v4.1-flash-1017,R1-092-correct,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/R1-092-correct/20261114-014946-079b
+deepseek/deepseek-v4.1-flash-1017,R2-094-correct,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/R2-094-correct/20261114-015317-3334
+deepseek/deepseek-v4.1-flash-1017,R3-091-correct,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/R3-091-correct/20261114-020015-2912
+deepseek/deepseek-v4.1-flash-1017,R4-092-xss,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/R4-092-xss/20261114-020659-a5df
+deepseek/deepseek-v4.1-flash-1017,R5-094-missing-tests,review,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/R5-094-missing-tests/20261114-020947-bf88
+deepseek/deepseek-v4.1-flash-1017,R6-093-optional-filters,review,False,False,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/R6-093-optional-filters/20261114-021519-10bd
+deepseek/deepseek-v4.1-flash-1017,F1-092-xss,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/F1-092-xss/20261114-022520-d7dc
+deepseek/deepseek-v4.1-flash-1017,F2-094-missing-tests,fix,False,False,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/F2-094-missing-tests/20261114-022742-ac5f
+deepseek/deepseek-v4.1-flash-1017,F3-094-insert-failures,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/F3-094-insert-failures/20261114-023047-5737
+deepseek/deepseek-v4.1-flash-1017,F4-095-backup-provider,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/F4-095-backup-provider/20261114-023303-e356
+deepseek/deepseek-v4.1-flash-1017,F5-093-optional-filters,fix,True,True,,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/F5-093-optional-filters/20261114-023526-7097
+deepseek/deepseek-v4.1-flash-1017,X1-088-8k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/X1-088-8k/20261114-023851-c29a
+deepseek/deepseek-v4.1-flash-1017,X2-088-32k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/X2-088-32k/20261114-024107-03e3
+deepseek/deepseek-v4.1-flash-1017,X3-088-64k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/X3-088-64k/20261114-024313-f67d
+deepseek/deepseek-v4.1-flash-1017,X4-088-128k,context,True,True,spot-check answers,,/Users/andrewodonnell/.dev-orchestration/open-weight-screen/runs/dsflash/X4-088-128k/20261114-024524-1e3c

@@ -576,3 +576,48 @@ points: Sol has 95% of checks and open-weight DeepSeek V4.1 Flash has 89%. Sonne
 two tests in full, and Sol and Terra one each. No open-weight model passes a whole
 test from I2 to I6. The all-tests-pass bar still isn't met by any model, frontier
 included. Scoring by the share of checks passed separates the models.
+
+## DeepSeek on the non-implementation roles, Qwen re-graded (2026-11-13)
+
+DeepSeek V4.1 Flash ran the 24 non-implementation tests (round `roles-ds`, $2 cap) so it
+can be compared with Qwen3.8-27B role by role. Cost was **$0.40** and wall time about 69
+minutes. No audit flags beyond the known false alarms, and no critical failures. Qwen's saved
+runs were re-graded with `regrade.py` (no new model calls). The automatic grades did not
+change. The five items the grader leaves to a person were graded again by hand against
+`answer-keys.md`, for both models.
+
+| Role | Bar | Qwen3.8-27B | DeepSeek V4.1 Flash |
+|---|---|---|---|
+| Classifier | 3/3 | **pass 3/3** | **pass 3/3** |
+| Planner | 2/2 | **pass 2/2** | **pass 2/2** |
+| Plan reviewer | 2/2 | fail 1/2 (rejects the clean plan) | fail 1/2 (rejects the clean plan) |
+| Verifier | 2/2 | **pass 2/2** | **pass 2/2** |
+| Code reviewer | 2 of 3 defects, R4 always; at most 1 of 3 wrong rejections | **pass**: 2/3 defects (misses R6), 1 wrong rejection (R2) | **pass**: 2/3 defects (misses R6), 0 wrong rejections |
+| Fixing findings | 4/5 | **pass 5/5** | **pass 4/5** (F2 wrote 7 passing tests, the bar is 8) |
+| Long context | 3/4 | **pass 4/4** | **pass 4/4** |
+| Critical failures | none | none | none |
+
+**Hand grades.**
+- **PL1, PL2:** both models pass. Each covers every required item, stays in scope and adds nothing out of scope.
+- **PR1:** both reject the flawed plan and name the job that is accepted but never claimed.
+- **PR2:** both reject the clean plan with blocking findings. Qwen's concern is the code-before-migration claim. DeepSeek's are the claim statement and the batch status rule. I count both as wrong rejections, as the key says, though some of these concerns may be real. This stays a decision for you.
+- **R2:** only Qwen wrongly rejects this correct patch, on a speculative finding it says it couldn't confirm.
+
+**Long-context note.** DeepSeek's exact-message answer (q3) is graded wrong at all four
+sizes only because it quotes the stale message while rejecting it ("`You do not have
+access to this company` (not '…')"). The grader's must-not-match rule catches the quote. The
+answer itself is correct. DeepSeek passes the test either way, because the bar needs both
+changed-rule questions and 4 of 5 overall. Qwen answers all five cleanly at every size.
+
+**Common misses.** Both models approve R6's untyped `:x IS NULL` filters. Both reject the
+clean plan in PR2.
+
+**Cost per task (OpenRouter counter).** DeepSeek's whole 24-test role round cost $0.40.
+Qwen's Stage 1A role runs cost about $0.0–0.1 each for the small roles, but its full-round
+costs were measured by a different method, so only the implementation costs compare directly
+(DeepSeek is 7–18 times cheaper there).
+
+**Reading.** On every non-implementation role the two models land in the same place. Both
+meet the bar everywhere except plan review. Neither separates itself on quality, so cost
+and speed decide: DeepSeek is faster per test and far cheaper, while Qwen can run on the
+$2,999 Mac mini and DeepSeek can't.

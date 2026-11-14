@@ -163,7 +163,7 @@ LIMIT_MODEL_OVERRIDES.update({
 LIMIT_TEST_USD = 0.60
 # Rounds with their own total limit, measured from the key's usage when the round first ran
 # (user decision 2026-11-12: $15 for all five implementation candidates).
-ROUND_LIMITS_USD = {"impl": 15.0, "impl-qwen": 2.0, "i3-fix": 3.0}
+ROUND_LIMITS_USD = {"impl": 15.0, "impl-qwen": 2.0, "i3-fix": 3.0, "roles-ds": 2.0}  # roles-ds: DeepSeek on the 24 non-implementation tests, 2026-11-13
 TEST_TIMEOUT_SECONDS = 1800  # raised from 20 to 30 minutes, 2026-11-12
 MAX_RETRIES = 1  # provider errors and stalls only
 # A call whose transcript stays unchanged this long is ended and recorded as `stalled`.
