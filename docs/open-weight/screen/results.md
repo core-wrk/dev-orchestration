@@ -823,3 +823,53 @@ independence: it reviews plans that DeepSeek wrote. The role files `roles-a.yaml
 them. Provider choice was not logged per call: the Claude CLI doesn't record which provider
 answered, so Stage 1B will compare the per-day provider split from OpenRouter's activity
 export instead.
+
+## Stage 1B replay harness and first run (2026-11-14)
+
+**Epics for Stage 1B** (from the Stage 0 manifest; the two sealed holdouts, 014 and AO-01,
+stay untouched). Each is one historical goal-run, reusing the Stage 1A snapshot, hidden tests
+and per-check scoring:
+
+| Slot | Epic | Replay | Screen test |
+|---|---|---|---|
+| Routine control | 092 safe rendering | engine repo | I1 |
+| Review churn | 094 goal 1a, safe claiming | engine repo | I2 |
+| Cross-module | 093 goal 1, captures | engine repo | I3 |
+| Cross-module | 093 goal 2, whole document | engine repo | I4 |
+| Regression recovery | 095 goal 1, providers | engine repo | I5 |
+| Cross-module, two repos | 091 phase 2a | app repo | I6 |
+
+That is five epics and six runs per configuration. 081 (escalated) has no completed run to
+compare with, and 088 is too long for a full replay, so it stays an isolated-challenge epic.
+
+**What the harness does** (`docs/open-weight/stage1b/replay.py`): it runs the real
+`dev-orch run` command on a copy of the snapshot, with the role file for configuration A or B,
+a private home folder, the screen's macOS sandbox around every model call, and no Anthropic
+login. The model plans for itself. The request carries each plan's goal, decisions,
+boundaries and interface, but not its implementation steps, and the historical plan files are
+removed. The acceptance criteria are passed to dev-orch as its own criteria. It stops a run at
+a dollar cap (default $3) or a time cap (default 3 hours). Afterwards it lays the hidden
+tests over the final worktree and scores every check, with the same oracles as Stage 1A.
+`--rescore RUN_FOLDER` re-scores a finished run without a model call.
+
+**First run: configuration A (all DeepSeek) on epic 092.**
+
+| | |
+|---|---|
+| Final state | `COMPLETE_LOCAL`, all seven roles ran |
+| Hidden tests | pass |
+| Time | 47 minutes |
+| Cost | $0.24 (implementer $0.14, reviewers $0.04, plan reviewer $0.02, planner $0.02, verifier $0.01, classifier $0.003) |
+| Tokens | 422k uncached input, 11.0M cached input, 310k output |
+| Loop | 1 plan review, 3 validations (1 repaired), 2 implementation reviews, 1 remediation, 1 verification |
+
+The run first scored a fail because dev-orch removes its linked `node_modules` when a run
+ends and the scoring copy had none. The model's work was fine. The scoring copy now relinks
+the dependencies, and the same run re-scored as a pass.
+
+**Limitations.**
+- Per-run spend is read from the shared OpenRouter counter, so runs must go one at a time. At
+  30–90 minutes each, 12 runs take roughly 10–15 hours of wall time. Running A and B in
+  parallel is possible only if cost is taken from token counts instead.
+- The audit flags `~/.claude`, `~/.npm` and similar paths. The model's tools try them and the
+  sandbox blocks them. No answer-key access has been seen.

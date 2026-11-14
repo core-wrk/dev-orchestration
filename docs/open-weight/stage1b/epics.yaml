@@ -1,0 +1,51 @@
+# Stage 1B replay set. Each entry is one historical goal-run from a chosen epic, reusing the
+# Stage 1A snapshot (no git history), hidden tests and per-check scoring. The model plans for
+# itself: the request carries the goal, decisions, boundaries and interface from the approved
+# plan, but not its implementation steps ("Changes" / "Steps") or its "Done when" list (those
+# become the acceptance criteria passed to dev-orch).
+#
+# epic 092 routine control        -> I1
+# epic 094 review churn           -> I2 (goal 1a)
+# epic 093 cross-module           -> I3 (goal 1) and I4 (goal 2)
+# epic 095 regression recovery    -> I5
+# epic 091 cross-module, two repos -> I6 (app side)
+# Sealed holdouts 014 and AO-01 are not used.
+runs:
+  - test: I1-092-safe-rendering
+    keep: ["What changes and why", "Out of scope", "Clarification", "Interface"]
+    remove_files: []
+  - test: I2-094-safe-claiming
+    request: >-
+      Implement Epic 094 goal 1a (safe job claiming and honest result counts, data layer only);
+      FRD at docs/03-epics-and-features/backlog/epic-094-recoverable-rule-processing/requirements/frd-recoverable-rule-processing.md
+    keep: ["Goal", "Not covered by this goal", "Clarification", "Interface"]
+    remove_files: []
+  - test: I3-093-policy-captures
+    request_replace:
+      - ["per docs/03-epics-and-features/backlog/epic-093-policy-source-capture/implementation/plan-engine-goal-1.md and the FRD in requirements/", "per the FRD in docs/03-epics-and-features/backlog/epic-093-policy-source-capture/requirements/ (criteria 1-5, 7 and 12)"]
+    keep: ["Goal", "Decisions", "Not in this goal", "Clarification", "Interface"]
+    remove_files: [docs/03-epics-and-features/backlog/epic-093-policy-source-capture/implementation/plan-engine-goal-1.md]
+  - test: I4-093-whole-document
+    request_replace:
+      - ["per docs/03-epics-and-features/backlog/epic-093-policy-source-capture/implementation/plan-engine-goal-2.md and the FRD in requirements/", "per the FRD in docs/03-epics-and-features/backlog/epic-093-policy-source-capture/requirements/ (criteria 6 and 8-11, engine half)"]
+    keep: ["Goal", "Decisions", "Not in this goal", "Interface"]
+    remove_files: [docs/03-epics-and-features/backlog/epic-093-policy-source-capture/implementation/plan-engine-goal-2.md]
+  - test: I5-095-providers
+    request: >-
+      Implement Epic 095 goal 1 (extraction through any of three providers, offline) per the FRD
+      at docs/03-epics-and-features/backlog/epic-095-multi-provider-rule-extraction/requirements/frd-multi-provider-rule-extraction.md,
+      including the owner decisions below. Plain provider errors stay ordinary so ranges are
+      re-read in smaller pieces. No live model calls, no new packages, no migrations.
+    keep: ["Goal", "Boundaries", "Interface"]
+    owner_decisions_from: {section: "Changes", item: "4."}
+    remove_files: []
+  - test: I6-091-contract-app
+    request: >-
+      Implement Epic 091 Phase 2a in claimcode-app: make ingest-verified-payer-rule read the
+      engine's contract rows (the stored database row, published unchanged), via one shared
+      mapping function that decides what the unchanged validate-payer-rules may execute, and
+      show stored scope, dates and approval in the payer rules browser. Copy the engine's
+      inputs/engine-contracts/ schema and fixtures unchanged into this repository for tests.
+      Do not modify the engine repository, process-payer-document, or validate-payer-rules.
+    keep: ["What the engine actually sends", "Not in this work", "Interface"]
+    remove_files: []
