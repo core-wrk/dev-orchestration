@@ -1,0 +1,5 @@
+# Custom mix for the --path custom acceptance run: the implementation worker on hosted DeepSeek,
+# every other role on its subscription default (Codex or Claude).
+roles:
+  implementation_worker:
+    adapter: deepseek
