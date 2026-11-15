@@ -65,7 +65,14 @@ def input_hashes(
     *,
     manifest_overrides: dict[str, object] | None = None,
     allow_changed_dependency_sources: bool = False,
+    allow_vendor_switch: bool = False,
 ) -> dict[str, str]:
+    """Hash every saved run input.
+
+    With allow_vendor_switch the vendor, role bindings and provider programs are not compared
+    with the registry: the hashes still come from the roles saved in the manifest, so they match
+    the latest receipt, and the caller records the switch afterwards.
+    """
     manifest = store.read_manifest()
     fields = manifest.model_dump(
         mode="json",
@@ -215,13 +222,21 @@ def input_hashes(
             f"not --path {current_path}"
         )
     current_vendor = getattr(registry, "vendor", None)
-    if manifest.run_vendor and current_vendor and manifest.run_vendor != current_vendor:
+    if (
+        manifest.run_vendor
+        and current_vendor
+        and manifest.run_vendor != current_vendor
+        and not allow_vendor_switch
+    ):
         raise CheckpointError(
             f"this run was started on a different --vendor: it used --vendor "
-            f"{manifest.run_vendor}, not --vendor {current_vendor}"
+            f"{manifest.run_vendor}, not --vendor {current_vendor}; "
+            "pass --switch-vendor to continue its remaining stages on the new vendor"
         )
     for role in manifest.roles:
         values[f"role:{role}"] = _digest(load_role_prompt(role).encode())
+        if allow_vendor_switch:
+            continue
         binding = registry.binding_for(role)
         saved = manifest.roles[role]
         if (binding.adapter, binding.model, binding.reasoning, binding.timeout_seconds) != (

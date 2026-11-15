@@ -26,8 +26,19 @@ from dev_orchestration.workflow.checkpoints import (
 )
 from dev_orchestration.workflow.dependencies import dependency_sources
 from dev_orchestration.workflow.engine import Engine
-from dev_orchestration.workflow.recovery import ResumeRefused, _verify_human_approval, resume_run
-from dev_orchestration.workflow.runner import RunOutcome, cleanup_worktree_if_unproductive
+from dev_orchestration.workflow.recovery import (
+    ResumeRefused,
+    _verify_human_approval,
+    resume_run,
+    vendor_differs,
+    vendor_switched_event,
+)
+from dev_orchestration.workflow.runner import (
+    RunOutcome,
+    cleanup_worktree_if_unproductive,
+    role_bindings,
+)
+from dev_orchestration.workflow.scheduler import SchedulerQueue
 from dev_orchestration.workflow.scope_check import ScopeViolation, enforce_fence
 from dev_orchestration.workflow.snapshot import capture_snapshot
 from dev_orchestration.workflow.stages import discover_dependencies
@@ -163,6 +174,7 @@ def _source_contract(
     run_id: str,
     *,
     allow_validation_command_changes: bool = False,
+    switch_vendor: bool = False,
 ) -> tuple[RunStore, dict, Path | None]:
     source = RunStore(repo.root, run_id)
     if source.root.resolve().parent != RunStore.runs_directory(repo.root).resolve():
@@ -219,6 +231,7 @@ def _source_contract(
             source,
             registry,
             allow_changed_dependency_sources=config.context.dependency_discovery,
+            allow_vendor_switch=switch_vendor,
         )
         saved_inputs = latest["inputs"]
         if "validation_input_hashes" not in saved_inputs:
@@ -554,18 +567,27 @@ def restart_run(
     from_stage: str = "validation",
     reason: str,
     patch_path: Path | None = None,
+    switch_vendor: bool = False,
+    scheduler_queue: SchedulerQueue | None = None,
 ) -> RunOutcome:
     """Create a linked attempt that rechecks an existing implementation."""
     if from_stage not in {"validation", "review", "verification", "remediation"}:
         raise ResumeRefused("--from must be validation, review, verification, or remediation")
     if not reason.strip():
         raise ResumeRefused("restart requires a non-empty --reason")
+    saved_run = RunStore(repo.root, run_id)
+    switching = (
+        switch_vendor
+        and (saved_run.root / "manifest.json").is_file()
+        and vendor_differs(saved_run.read_manifest().run_vendor, registry)
+    )
     source, _, source_worktree = _source_contract(
         repo,
         project_config,
         registry,
         run_id,
         allow_validation_command_changes=from_stage == "validation",
+        switch_vendor=switching,
     )
     original = source.read_manifest()
     validation_command_changes = (
@@ -660,6 +682,7 @@ def restart_run(
         # Copy immutable request and approved-contract inputs; keep review outputs in
         # a historical folder unless they are the exact evidence authorizing a shortcut.
         manifest_data = original.model_dump(mode="python")
+        new_roles = role_bindings(registry) if switching else original.roles
         manifest_data.update(
             {
                 "run_id": store.run_id,
@@ -698,9 +721,9 @@ def restart_run(
                 "verification_repairs_reserved": 0,
                 "acceptance_contract_artifact": None,
                 "validation_artifact": None,
-                "roles": original.roles,
+                "roles": new_roles,
                 "run_path": original.run_path,
-                "run_vendor": original.run_vendor,
+                "run_vendor": registry.vendor if switching else original.run_vendor,
                 "config_layers": [
                     project_config.model_dump(mode="json"),
                     *original.config_layers[1:],
@@ -727,6 +750,17 @@ def restart_run(
             store.append_event(
                 {"event": "validation_commands_changed", "commands": validation_command_changes}
             )
+        if switching:
+            store.append_event(
+                vendor_switched_event(
+                    original.run_vendor,
+                    registry.vendor,
+                    requested_next,
+                    original.roles,
+                    new_roles,
+                )
+            )
+            (scheduler_queue or SchedulerQueue()).cancel(repo.root, run_id)
 
         def copy_artifact(source_relative: str, target_relative: str | None = None) -> str:
             target = target_relative or source_relative
@@ -749,9 +783,15 @@ def restart_run(
             copy_artifact("classification-inputs.json")
         store.write_json_artifact(
             "roles.json",
-            {name: value.model_dump(mode="json") for name, value in original.roles.items()},
+            {name: value.model_dump(mode="json") for name, value in new_roles.items()},
             immutable=True,
         )
+        if switching:
+            store.write_json_artifact(
+                "roles-before-switch-1.json",
+                {name: value.model_dump(mode="json") for name, value in original.roles.items()},
+                immutable=True,
+            )
         contract = (
             "planning/task-contract.md"
             if original.plan_origin == "task_contract"

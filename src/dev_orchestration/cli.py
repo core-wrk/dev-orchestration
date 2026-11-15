@@ -225,6 +225,10 @@ VENDOR_HELP = (
     "subscription (claude, codex, or antigravity) when another has run out."
 )
 VENDOR_OPTION = typer.Option(Vendor.MIX, "--vendor", help=VENDOR_HELP, case_sensitive=False)
+SWITCH_VENDOR_HELP = (
+    "Allow --vendor to differ from the vendor the run started on; only the stages still to "
+    "run use the new vendor, and the switch is recorded in the run's history"
+)
 
 
 def _registry(
@@ -423,6 +427,7 @@ def resume(
     ),
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
+    switch_vendor: bool = typer.Option(False, "--switch-vendor", help=SWITCH_VENDOR_HELP),
 ) -> None:
     """Continue the first unfinished stage of an interrupted run."""
     try:
@@ -438,6 +443,7 @@ def resume(
             auto_resume=True if auto_resume else None,
             restored_worktree=checkout.resolve() if checkout is not None else None,
             expected_checkpoint_digest=checkpoint_digest,
+            switch_vendor=switch_vendor,
         )
     except EXPECTED_ERRORS as exc:
         typer.echo(str(exc), err=True)
@@ -566,6 +572,7 @@ def restart(
     ),
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
+    switch_vendor: bool = typer.Option(False, "--switch-vendor", help=SWITCH_VENDOR_HELP),
 ) -> None:
     """Recheck an existing implementation in a new linked run."""
     try:
@@ -581,6 +588,7 @@ def restart(
             from_stage=from_stage,
             reason=reason,
             patch_path=patch,
+            switch_vendor=switch_vendor,
         )
     except EXPECTED_ERRORS + (NoSuchRunError,) as exc:
         typer.echo(str(exc), err=True)

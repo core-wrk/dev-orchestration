@@ -291,7 +291,7 @@ def _approval_summary(
     )
 
 
-def _record_roles(store, registry: RoleRegistry) -> None:
+def role_bindings(registry: RoleRegistry) -> dict[str, RoleBinding]:
     roles = {}
     for role, binding in registry.roles.items():
         adapter = registry.adapters.get(binding.adapter)
@@ -305,6 +305,11 @@ def _record_roles(store, registry: RoleRegistry) -> None:
             timeout_seconds=binding.timeout_seconds,
             resolved_binary=str(binary) if binary is not None else None,
         )
+    return roles
+
+
+def _record_roles(store, registry: RoleRegistry) -> None:
+    roles = role_bindings(registry)
     store.update_manifest(
         roles=roles,
         run_path=getattr(registry, "path", None),

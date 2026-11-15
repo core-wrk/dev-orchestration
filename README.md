@@ -63,10 +63,39 @@ folder.
 
 Limits:
 
-- A run keeps its vendor. A run started on Codex cannot be resumed on Claude.
+- A run keeps its vendor unless you ask to switch it (see below). A run started on
+  Codex cannot be resumed on Claude without `--switch-vendor`.
 - dev-orch cannot read the Antigravity quota, so it cannot pause before it runs out.
 - If the Antigravity worker tries a command outside its allow-list, `agy` ends the
   turn with an empty reply and the run fails with that refusal recorded.
+
+### Switching vendor mid-run
+
+When a subscription runs out partway through a run, continue the same run on another
+vendor instead of starting over:
+
+```text
+dev-orch resume RUN --path subscription --vendor antigravity --switch-vendor
+dev-orch restart RUN --path subscription --vendor antigravity --switch-vendor --reason "..."
+```
+
+Without `--switch-vendor`, a different `--vendor` is refused and the message names the
+flag. `--path` can never be switched.
+
+Kept: every stage already done and checked, the approved plan, the scope, the saved
+code changes, and the validation inputs. All of those are checked as before.
+
+Changed: only the stages still to run use the new vendor. The run's saved role settings
+(`roles.json`) and vendor in its manifest are replaced, and the old settings are kept
+as `roles-before-switch-N.json`. One `vendor_switched` event in `events.jsonl` records
+the old and new vendor, the stage resumed at, and each role's old and new model.
+`restart` does the same for the new linked run and keeps the source run's roles as
+`roles-before-switch-1.json`. A run waiting in the scheduler's wake-up queue is removed
+from it, so it is never woken on the old vendor.
+
+Not kept: plan approval or review by the old vendor's models is not redone, so one
+vendor's reviewer may have approved a plan that another vendor carries out. Final
+verification still runs on the new vendor.
 
 ## Releasing
 

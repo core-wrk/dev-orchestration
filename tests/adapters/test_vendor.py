@@ -105,6 +105,7 @@ def test_resume_with_another_vendor_is_refused(tmp_path, monkeypatch):
     )
     assert result.exit_code == 1
     assert "started on a different --vendor" in result.output
+    assert "--switch-vendor" in result.output
     assert adapter.seen == []
 
 

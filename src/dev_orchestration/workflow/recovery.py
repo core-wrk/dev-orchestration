@@ -24,6 +24,7 @@ from dev_orchestration.domain.run import (
     MAX_VERIFICATION_REPAIRS,
     GitBlock,
     PauseRecord,
+    RoleBinding,
     validation_repair_limit,
     verification_ask_available,
 )
@@ -91,6 +92,7 @@ from dev_orchestration.workflow.runner import (
     _tier_rank,
     _with_precheck,
     apply_continued_change,
+    role_bindings,
 )
 from dev_orchestration.workflow.scheduler import SchedulerQueue
 from dev_orchestration.workflow.scope_check import (
@@ -191,6 +193,73 @@ def _approved(store: RunStore) -> str:
     return content
 
 
+def vendor_differs(saved_vendor: str | None, registry: RoleRegistry) -> bool:
+    """True when the registry's vendor is not the one the run was saved with."""
+    current = getattr(registry, "vendor", None)
+    return current is not None and (saved_vendor or "mix") != current
+
+
+def vendor_switched_event(
+    old_vendor: str | None,
+    new_vendor: str | None,
+    stage: str,
+    old_roles: dict[str, RoleBinding],
+    new_roles: dict[str, RoleBinding],
+) -> dict:
+    def model(binding: RoleBinding | None) -> dict | None:
+        if binding is None:
+            return None
+        return {"adapter": binding.adapter, "model": binding.model_alias}
+
+    return {
+        "event": "vendor_switched",
+        "from_vendor": old_vendor or "mix",
+        "to_vendor": new_vendor,
+        "stage": stage,
+        "roles": {
+            role: {"from": model(old_roles.get(role)), "to": model(new_roles.get(role))}
+            for role in new_roles
+        },
+    }
+
+
+def _record_vendor_switch(
+    store: RunStore, registry: RoleRegistry, worktree: Path, receipt: dict
+) -> None:
+    """Move a checked run onto the registry's vendor, keeping later resumes consistent.
+
+    Order matters: the old roles are kept first, then the new roles are written, then a fresh
+    receipt is hashed from them so a plain resume on the new vendor matches it.
+    """
+    manifest = store.read_manifest()
+    number = len(list(store.root.glob("roles-before-switch-*.json"))) + 1
+    store.write_bytes_artifact(
+        f"roles-before-switch-{number}.json",
+        (store.root / "roles.json").read_bytes(),
+        immutable=True,
+    )
+    new_roles = role_bindings(registry)
+    store.write_json_artifact(
+        "roles.json", {role: value.model_dump(mode="json") for role, value in new_roles.items()}
+    )
+    store.update_manifest(roles=new_roles, run_vendor=registry.vendor)
+    base = manifest.git.base_commit
+    assert base is not None
+    store.checkpoint(
+        next_stage=receipt["next_stage"],
+        artifacts=["roles.json"],
+        worktree=capture_snapshot(GitRepo(worktree), base),
+        inputs=input_hashes(store, registry),
+        cycle=receipt["cycle"],
+        attempt=receipt["attempt"],
+    )
+    store.append_event(
+        vendor_switched_event(
+            manifest.run_vendor, registry.vendor, receipt["next_stage"], manifest.roles, new_roles
+        )
+    )
+
+
 def _check_run(
     store: RunStore,
     project_config: ProjectConfig,
@@ -201,6 +270,7 @@ def _check_run(
     adopt_worktree: bool,
     now: datetime,
     for_approval: bool = False,
+    switch_vendor: bool = False,
 ) -> dict:
     manifest = store.read_manifest()
     if manifest.status in {
@@ -246,7 +316,7 @@ def _check_run(
     except CheckpointError as exc:
         raise ResumeRefused(str(exc)) from exc
     try:
-        current_inputs = input_hashes(store, registry)
+        current_inputs = input_hashes(store, registry, allow_vendor_switch=switch_vendor)
     except CheckpointError as exc:
         raise ResumeRefused(f"saved run input changed: {exc}") from exc
     if current_inputs != receipt["inputs"]:
@@ -261,6 +331,7 @@ def _check_run(
                 current_inputs = input_hashes(
                     store,
                     registry,
+                    allow_vendor_switch=switch_vendor,
                     manifest_overrides={
                         "plan_origin": "generated",
                         "approved_plan_version": None,
@@ -540,6 +611,7 @@ def resume_run(
     restored_worktree: Path | None = None,
     scheduler_queue: SchedulerQueue | None = None,
     expected_checkpoint_digest: str | None = None,
+    switch_vendor: bool = False,
 ) -> RunOutcome:
     store = RunStore(repo.root, run_id)
     if not (store.root / "manifest.json").is_file():
@@ -601,6 +673,9 @@ def resume_run(
             if actual_digest != expected_checkpoint_digest:
                 raise ResumeRefused("cloud checkpoint digest changed")
         worktree = restored_worktree or Path(manifest.git.worktree or "")
+        switching = (
+            switch_vendor and not automatic and vendor_differs(manifest.run_vendor, registry)
+        )
         receipt = _check_run(
             store,
             project_config,
@@ -609,6 +684,7 @@ def resume_run(
             automatic=automatic,
             adopt_worktree=adopt_worktree,
             now=now or datetime.now(UTC),
+            switch_vendor=switching,
         )
         if (
             project_config.validation_files
@@ -622,6 +698,10 @@ def resume_run(
             prior_failures_context(store)
         if auto_resume is not None and not automatic:
             store.update_manifest(auto_resume=auto_resume)
+            manifest = store.read_manifest()
+        if switching:
+            _record_vendor_switch(store, registry, worktree, receipt)
+            (scheduler_queue or SchedulerQueue()).cancel(repo.root, run_id)
             manifest = store.read_manifest()
         adapters = {
             name: UsageAwareAdapter(adapter, auto_resume=manifest.auto_resume, store=store)
