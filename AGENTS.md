@@ -98,7 +98,7 @@ Decided 2026-09-01 from the `helmfast-OS` pilot. Full record: ADR-002.
 Settled questions live in one register, not in this file:
 
 ```text
-/Users/andrewodonnell/GitRepos/dev-orchestration-spec/docs/decisions/README.md
+/Users/andrewodonnell/GitRepos/helmfast/modules/dev-orchestration-spec/docs/decisions/README.md
 ```
 
 Read it before assuming a rule here is current. Rules restated above are binding

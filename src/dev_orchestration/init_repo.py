@@ -68,7 +68,7 @@ def render_project_yaml(config: ProjectConfig) -> str:
 # The one place settled cross-repository questions are recorded. Generated AGENTS.md
 # files point here instead of restating decisions that then drift out of date.
 DECISIONS_REGISTER = (
-    "/Users/andrewodonnell/GitRepos/dev-orchestration-spec/docs/decisions/README.md"
+    "/Users/andrewodonnell/GitRepos/helmfast/modules/dev-orchestration-spec/docs/decisions/README.md"
 )
 
 
