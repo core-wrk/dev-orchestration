@@ -1086,3 +1086,40 @@ Files: `docs/open-weight/stage1b/plan_review/judge.py` and `judgments.json`. No 
   That is close, while DeepSeek names 14 of 18 planted flaws to Qwen's 10.
 - **Conclusion unchanged and stronger.** DeepSeek reviews plans. The "clean" plans were not
   fully clean, which is also a finding about the approved plans in the epics.
+
+### Configuration A, one fresh run per goal on the frozen framework (2026-11-15)
+
+The planned 18-run repeat was cut to six runs, one per goal, to stay inside the existing key
+limit. All six started together on the current framework (version 2 prompts and the repair
+guard), with a hard stop at $3.50. Nothing else used the key meanwhile, so the key's movement
+is the exact cost.
+
+| Goal | Result | Checks | Time | Token estimate | Earlier A results |
+|---|---|---|---|---|---|
+| I1 092 | `COMPLETE_LOCAL`, **hidden tests pass** | – | 37 min | $0.14 | pass |
+| I2 094 | `COMPLETE_LOCAL`, tests fail | 2/11 | 35 min | $0.11 | 4/11 |
+| I3 093 goal 1 | `COMPLETE_LOCAL`, tests fail | 6/11 | 72 min | $0.20 | 8/11 |
+| I4 093 goal 2 | `COMPLETE_LOCAL`, tests fail | 18/25 | 64 min | $0.26 | 20/25 |
+| I5 095 | `COMPLETE_LOCAL`, tests fail | 90/106 | 75 min | $0.28 | 91, 90 and one escalation |
+| I6 091 | **`FAILED`** (required validation still failing after two repairs) | – | 75 min | $0.29 | 12/14; two escalations |
+
+- **Exact cost: $2.00 for the six runs, $0.33 per run on average.** The token estimate was
+  $1.29, so the estimate runs **about 35% low** (billed is 1.55 times the estimate). The cost
+  margin in the harness is now 1.55. By goal, billed cost is roughly $0.22 (I1), $0.17 (I2),
+  $0.31 (I3), $0.40 (I4), $0.44 (I5) and $0.46 (I6).
+- **Completion:** five of six reached `COMPLETE_LOCAL`; one full pass (I1). The repair guard
+  did not need to fire.
+- **Scores sit near their earlier values, with a few checks of noise either way** (I3 8 → 6, I4
+  20 → 18, I5 91 → 90). I2 stays at the bottom for the planning reason given earlier.
+- **I6 produced a new terminal state:** the app's lint and type checks still failed after two
+  repair rounds, so it never reached review. On this goal A has now finished twice, escalated
+  twice and failed once.
+- **One run per goal is a spot check, not a reliability rate.**
+- **Key:** $48.31 of $60 used, $11.69 left.
+
+### Where configuration A stands
+
+A finishes most goals (5 of 6 here) and passes all hidden tests on one (I1), at about **$2.00 to
+run all six** once. Its weak points are the planning gap on I2, partial scores on I3 and I4 from
+details the requirements leave open, and I6's validation. A full pass of the hidden tests on I3 by
+any configuration took five review rounds and a lucky run.

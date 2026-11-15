@@ -58,7 +58,7 @@ PRICES = {
 
 # Token-based cost ran about 30% below OpenRouter's charge on the first run ($0.166 against
 # $0.238), so spend caps use the estimate times this margin.
-COST_UPLIFT = 1.45
+COST_UPLIFT = 1.55  # 1.45 until the six-run repeat measured 1.55
 
 
 def token_events(workspace: Path) -> list[dict]:
