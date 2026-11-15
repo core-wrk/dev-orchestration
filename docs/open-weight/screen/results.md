@@ -1123,3 +1123,29 @@ A finishes most goals (5 of 6 here) and passes all hidden tests on one (I1), at 
 run all six** once. Its weak points are the planning gap on I2, partial scores on I3 and I4 from
 details the requirements leave open, and I6's validation. A full pass of the hidden tests on I3 by
 any configuration took five review rounds and a lucky run.
+
+### Cost per accepted result (Stage 1B, 2026-11-15)
+
+Billed cost per run is the token estimate times 1.55, the factor the clean six-run test measured.
+Cost per accepted result is the total spent on all attempts divided by the attempts that met the
+bar, so failed and escalated runs are paid for by the successes. Three bars are shown. "All tests
+pass" is the strict one: every hidden test, including checks that depend on names or details the
+requirements leave open.
+
+| Set of runs | Runs | Total | Per run | Per finished run | Per run at 85%+ of checks | Per run passing all tests |
+|---|---|---|---|---|---|---|
+| A, all versions | 16 | $5.42 | $0.34 | $0.45 (12) | $1.35 (4) | **$2.71** (2) |
+| A, current framework | 6 | $2.00 | $0.33 | $0.40 (5) | $2.00 (1) | **$2.00** (1) |
+| B, all runs (retired) | 8 | $4.36 | $0.55 | $0.73 (6) | $2.18 (2) | $2.18 (2) |
+| All Stage 1B runs | 24 | $9.78 | $0.41 | $0.54 (18) | $1.63 (6) | $2.45 (4) |
+
+- **Reading:** a run passing every hidden test costs about **$2–2.70** on configuration A,
+  six to eight times the $0.33 cost of a run. A run reaching 85% of checks costs about $1–2.
+- **By goal (A, all runs):** I1 passes every time at about $0.24. I2, I3 and I4 never pass every
+  test (two runs each, $0.21–0.38 per run). I5 and I6 each had one run at 85% or more of the
+  checks in four runs.
+- **At these rates $100 buys about 37–50 fully passing goal runs on A, or about 70–75 at the 85%
+  bar,** not 300. The 300 figure is the number of runs, accepted or not.
+- **Limits of the figure:** sixteen runs on three framework versions, two or four runs per goal,
+  and a strict bar that counts missing details the requirements never gave. The cost of a person
+  reviewing and fixing the rest is not included.
