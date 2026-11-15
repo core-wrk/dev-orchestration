@@ -15,6 +15,7 @@ from dev_orchestration.adapters.registry import (
     ReadOnlyRoleUnsupportedError,
     RunPath,
     RunPathError,
+    Vendor,
     default_registry,
     provider_label,
 )
@@ -219,12 +220,26 @@ PATH_HELP = (
     "on DeepSeek). Required."
 )
 PATH_OPTION = typer.Option(..., "--path", help=PATH_HELP, case_sensitive=False)
+VENDOR_HELP = (
+    "With --path subscription: mix (Claude and Codex, the default), or every role on one "
+    "subscription (claude, codex, or antigravity) when another has run out."
+)
+VENDOR_OPTION = typer.Option(Vendor.MIX, "--vendor", help=VENDOR_HELP, case_sensitive=False)
 
 
-def _registry(config: ProjectConfig, global_config: GlobalConfig, path: RunPath | str):
+def _registry(
+    config: ProjectConfig,
+    global_config: GlobalConfig,
+    path: RunPath | str,
+    vendor: Vendor | str = Vendor.MIX,
+):
     """Build the registry for a starting or continuing run and show who does each role."""
-    registry = default_registry(config, global_config, path=path)
-    typer.echo(f"--path {registry.path}", err=True)
+    if Vendor(vendor) is not Vendor.MIX and RunPath(path) is not RunPath.SUBSCRIPTION:
+        raise typer.BadParameter(
+            f"--vendor {Vendor(vendor).value} needs --path subscription", param_hint="--vendor"
+        )
+    registry = default_registry(config, global_config, path=path, vendor=vendor)
+    typer.echo(f"--path {registry.path} --vendor {registry.vendor}", err=True)
     for role, binding in registry.roles.items():
         typer.echo(f"  {role:24} {provider_label(binding)}", err=True)
     return registry
@@ -233,6 +248,11 @@ def _registry(config: ProjectConfig, global_config: GlobalConfig, path: RunPath 
 def _saved_path(store: RunStore) -> str:
     """The path a saved run was started on; runs saved before the switch used subscription."""
     return store.read_manifest().run_path or RunPath.SUBSCRIPTION.value
+
+
+def _saved_vendor(store: RunStore) -> str:
+    """The vendor a saved run was started with; runs saved before --vendor used the mix."""
+    return store.read_manifest().run_vendor or Vendor.MIX.value
 
 
 def _report_plan_review_reuse(outcome) -> None:
@@ -290,6 +310,7 @@ def run(
         None, "--seed-patch", help="Apply a patch to the isolated worktree before implementation"
     ),
     path: RunPath = PATH_OPTION,
+    vendor: Vendor = VENDOR_OPTION,
 ) -> None:
     """Execute one local run. It never pushes, merges, or deploys."""
     criteria = list(criterion or [])
@@ -324,7 +345,7 @@ def run(
             except ValueError as exc:
                 raise UnsupportedTierError(f"unknown or unsupported tier {tier!r}") from exc
         global_config = _global_config()
-        registry = _registry(config, global_config, path)
+        registry = _registry(config, global_config, path, vendor)
         outcome = execute_run(
             repo,
             config,
@@ -358,6 +379,7 @@ def approve(
         None, "--checkout", help="Restored cloud worktree path"
     ),
     path: RunPath = PATH_OPTION,
+    vendor: Vendor = VENDOR_OPTION,
 ) -> None:
     """Approve the saved plan for a linked cloud run; resume separately in that session."""
     try:
@@ -366,7 +388,7 @@ def approve(
         digest = approve_run(
             repo,
             config,
-            _registry(config, _global_config(), path),
+            _registry(config, _global_config(), path, vendor),
             run_id,
             restored_worktree=checkout.resolve() if checkout is not None else None,
         )
@@ -379,6 +401,7 @@ def approve(
     )
     typer.echo(
         f"In the linked cloud checkout, run: dev-orch resume {run_id} --path {path.value} "
+        f"--vendor {vendor.value} "
         f"--checkpoint-digest {digest}{checkout_arg}"
     )
 
@@ -399,12 +422,13 @@ def resume(
         None, "--checkpoint-digest", help="Expected SHA-256 of the saved checkpoint"
     ),
     path: RunPath = PATH_OPTION,
+    vendor: Vendor = VENDOR_OPTION,
 ) -> None:
     """Continue the first unfinished stage of an interrupted run."""
     try:
         repo = discover_repo(Path.cwd())
         config = _project_config(repo)
-        registry = _registry(config, _global_config(), path)
+        registry = _registry(config, _global_config(), path, vendor)
         outcome = resume_run(
             repo,
             config,
@@ -478,7 +502,12 @@ def status(run_id: str | None = typer.Argument(None, help="Run id to inspect")) 
                 blocker = resume_blocker(
                     repo,
                     config,
-                    default_registry(config, _global_config(), path=_saved_path(store)),
+                    default_registry(
+                        config,
+                        _global_config(),
+                        path=_saved_path(store),
+                        vendor=_saved_vendor(store),
+                    ),
                     selected,
                 )
             except EXPECTED_ERRORS as exc:
@@ -490,7 +519,12 @@ def status(run_id: str | None = typer.Argument(None, help="Run id to inspect")) 
                 restart_info = restart_status(
                     repo,
                     config,
-                    default_registry(config, _global_config(), path=_saved_path(store)),
+                    default_registry(
+                        config,
+                        _global_config(),
+                        path=_saved_path(store),
+                        vendor=_saved_vendor(store),
+                    ),
                     selected,
                 )
             except EXPECTED_ERRORS as exc:
@@ -531,6 +565,7 @@ def restart(
         None, "--patch", help="Replacement patch against the saved base"
     ),
     path: RunPath = PATH_OPTION,
+    vendor: Vendor = VENDOR_OPTION,
 ) -> None:
     """Recheck an existing implementation in a new linked run."""
     try:
@@ -540,7 +575,7 @@ def restart(
         outcome = restart_run(
             repo,
             config,
-            _registry(config, global_config, path),
+            _registry(config, global_config, path, vendor),
             run_id,
             Path(global_config.worktree_root).expanduser(),
             from_stage=from_stage,
@@ -577,6 +612,7 @@ def retry(
         help="Resolution explaining why the implementation review escalation can be retried",
     ),
     path: RunPath = PATH_OPTION,
+    vendor: Vendor = VENDOR_OPTION,
 ) -> None:
     """Relaunch a run that died after its plan was approved, continuing its saved change."""
     try:
@@ -659,7 +695,7 @@ def retry(
         outcome = execute_run(
             repo,
             config,
-            _registry(config, global_config, path),
+            _registry(config, global_config, path, vendor),
             old.request_text,
             Path(global_config.worktree_root).expanduser(),
             goal_id=old.goal_id,
@@ -833,7 +869,10 @@ def scheduler_tick() -> None:
             repo = discover_repo(repo_root)
             config = _project_config(repo)
             registry = default_registry(
-                config, _global_config(), path=_saved_path(RunStore(repo.root, run_id))
+                config,
+                _global_config(),
+                path=_saved_path(RunStore(repo.root, run_id)),
+                vendor=_saved_vendor(RunStore(repo.root, run_id)),
             )
             outcome = resume_due(repo, config, registry, run_id, scheduler_queue=queue)
             if isinstance(outcome, CloudDelivery):

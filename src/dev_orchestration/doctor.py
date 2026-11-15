@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from dev_orchestration.adapters.antigravity import AntigravityAdapter
 from dev_orchestration.adapters.base import AgentAdapter
 from dev_orchestration.adapters.claude import ClaudeAdapter
 from dev_orchestration.adapters.codex import CodexAdapter, discover_codex
@@ -40,6 +41,7 @@ def run_checks(
     cwd: Path,
     codex: AgentAdapter | None = None,
     claude: AgentAdapter | None = None,
+    antigravity: AgentAdapter | None = None,
 ) -> list[Check]:
     checks = [
         Check("macOS", platform.system() == "Darwin", platform.platform()),
@@ -65,6 +67,9 @@ def run_checks(
     claude = ClaudeAdapter() if claude is None else claude
     claude_status = claude.healthcheck()
     checks.append(Check("claude available", claude_status.available, claude_status.detail))
+    antigravity = AntigravityAdapter() if antigravity is None else antigravity
+    agy_status = antigravity.healthcheck()
+    checks.append(Check("agy available", agy_status.available, agy_status.detail))
     checks.extend(_repository_checks(cwd))
     return checks
 

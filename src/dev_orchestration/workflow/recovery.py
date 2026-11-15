@@ -627,7 +627,12 @@ def resume_run(
             name: UsageAwareAdapter(adapter, auto_resume=manifest.auto_resume, store=store)
             for name, adapter in registry.adapters.items()
         }
-        registry = RoleRegistry(registry.roles, adapters, path=getattr(registry, "path", None))
+        registry = RoleRegistry(
+            registry.roles,
+            adapters,
+            path=getattr(registry, "path", None),
+            vendor=getattr(registry, "vendor", None),
+        )
         base = manifest.git.base_commit
         assert base is not None
         fence = ScopeFence.from_config(project_config.scope)

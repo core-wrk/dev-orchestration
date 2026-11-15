@@ -700,6 +700,7 @@ def restart_run(
                 "validation_artifact": None,
                 "roles": original.roles,
                 "run_path": original.run_path,
+                "run_vendor": original.run_vendor,
                 "config_layers": [
                     project_config.model_dump(mode="json"),
                     *original.config_layers[1:],

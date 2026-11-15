@@ -110,6 +110,7 @@ class RunManifest(BaseModel):
     roles: dict[str, RoleBinding] = Field(default_factory=dict)
     # The --path the run was started on; None for runs saved before the switch existed.
     run_path: str | None = None
+    run_vendor: str | None = None
     git: GitBlock = Field(default_factory=GitBlock)
     resolved_config: dict = Field(default_factory=dict)
     status: RunState = RunState.CREATED

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 
+from dev_orchestration.adapters.antigravity import AntigravityAdapter
 from dev_orchestration.adapters.base import AgentAdapter, AgentRequest
 from dev_orchestration.adapters.claude import READ_ONLY_TOOLS, ClaudeAdapter
 from dev_orchestration.adapters.codex import CodexAdapter, discover_codex
@@ -59,12 +60,14 @@ class RoleRegistry:
         adapters: dict[str, AgentAdapter],
         validation_commands: tuple[str, ...] = (),
         path: str | None = None,
+        vendor: str | None = None,
     ) -> None:
         self.validation_commands = validation_commands
         self.roles = roles
         self.adapters = adapters
-        # The --path that built this registry; None for registries built directly (tests).
+        # The --path and --vendor that built this registry; None when built directly (tests).
         self.path = path
+        self.vendor = vendor
 
     def binding_for(self, role: str) -> RoleConfig:
         try:
@@ -133,6 +136,55 @@ class RunPathError(ValueError):
     """The role assignments do not fit the chosen --path."""
 
 
+class Vendor(StrEnum):
+    """Which subscriptions a --path subscription run uses."""
+
+    MIX = "mix"
+    CLAUDE = "claude"
+    CODEX = "codex"
+    ANTIGRAVITY = "antigravity"
+
+
+def _one_vendor(adapter: str, models: dict[str, str], reasoning: str | None) -> dict:
+    """Every role on one adapter: `models` maps role -> model. Timeouts match the defaults."""
+    return {
+        role: RoleConfig(
+            adapter=adapter,
+            model=models[role],
+            reasoning=reasoning,
+            timeout_seconds=DEFAULT_ROLES[role].timeout_seconds,
+        )
+        for role in DEFAULT_ROLES
+    }
+
+
+_PLAN_AND_REVIEW = {"planner", "plan_reviewer", "implementation_reviewer"}
+VENDOR_ROLES: dict[Vendor, dict[str, RoleConfig]] = {
+    Vendor.MIX: DEFAULT_ROLES,
+    Vendor.CLAUDE: _one_vendor(
+        "claude",
+        {
+            r: "claude-opus-5-5" if r in _PLAN_AND_REVIEW else "claude-sonnet-5-5"
+            for r in DEFAULT_ROLES
+        },
+        "high",
+    ),
+    Vendor.CODEX: _one_vendor(
+        "codex", {r: "sol" if r in _PLAN_AND_REVIEW else "luna" for r in DEFAULT_ROLES}, "high"
+    ),
+    # Effort is part of the model name; on low effort Flash approved code it had just
+    # found a bug in, so only the classifier runs low.
+    Vendor.ANTIGRAVITY: _one_vendor(
+        "antigravity",
+        {
+            r: "gemini-3.8-flash-low" if r == "classifier" else "gemini-3.8-flash-high"
+            for r in DEFAULT_ROLES
+        },
+        None,
+    ),
+}
+
+
 OPENROUTER = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
 # Measured in Stage 1B: hosted DeepSeek needs the worker's long timeout in every role.
 DEEPSEEK_TIMEOUT_SECONDS = 1800
@@ -162,9 +214,25 @@ def provider_label(binding: RoleConfig) -> str:
     return f"{binding.adapter.capitalize()} subscription ({binding.model})"
 
 
-def _check_path(path: RunPath, roles: dict[str, RoleConfig], environ: Mapping[str, str]) -> None:
+def _check_path(
+    path: RunPath, roles: dict[str, RoleConfig], environ: Mapping[str, str], vendor: Vendor
+) -> None:
     hosted = sorted(role for role, binding in roles.items() if is_hosted(binding))
     where = "~/.dev-orchestration/config.yaml or .ai/project.yaml"
+    if vendor is not Vendor.MIX:
+        if path is not RunPath.SUBSCRIPTION:
+            raise RunPathError(f"--vendor {vendor.value} needs --path subscription")
+        others = sorted(
+            role
+            for role, binding in roles.items()
+            if binding.adapter != vendor.value and not is_hosted(binding)
+        )
+        if others:
+            raise RunPathError(
+                f"--vendor {vendor.value}, but role {others[0]!r} is assigned to "
+                f"{provider_label(roles[others[0]])} in {where}. "
+                "Use --vendor mix, or remove that assignment."
+            )
     if path is RunPath.SUBSCRIPTION and hosted:
         raise RunPathError(
             f"--path subscription, but role {hosted[0]!r} is assigned to DeepSeek in {where}. "
@@ -194,13 +262,17 @@ def default_registry(
     global_config: GlobalConfig | None = None,
     *,
     path: RunPath | str,
+    vendor: Vendor | str | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> RoleRegistry:
-    """Bind roles with path < global < project precedence, then check them against the path."""
+    """Bind roles with path/vendor < global < project precedence, then check them."""
     path = RunPath(path)
+    vendor = Vendor(vendor or Vendor.MIX)
     global_config = global_config or GlobalConfig()
     if path is RunPath.DEEPSEEK:
         roles = {role: RoleConfig(adapter="deepseek") for role in DEFAULT_ROLES}
+    elif path is RunPath.SUBSCRIPTION:
+        roles = dict(VENDOR_ROLES[vendor])
     else:
         roles = dict(DEFAULT_ROLES)
     roles.update(global_config.roles)
@@ -213,13 +285,14 @@ def default_registry(
     # unless a repository explicitly supplies its own role binding.
     if project_config is not None and project_config.context.dependency_discovery:
         roles.setdefault("dependency_analyst", roles["verifier"])
-    _check_path(path, roles, os.environ if environ is None else environ)
+    _check_path(path, roles, os.environ if environ is None else environ, vendor)
     codex_override = None
     if global_config.codex_binary:
         codex_override = Path(global_config.codex_binary).expanduser()
     adapters: dict[str, AgentAdapter] = {
         "codex": CodexAdapter(binary=discover_codex(codex_override)),
         "claude": ClaudeAdapter(),
+        "antigravity": AntigravityAdapter(),
     }
     commands = (
         tuple(item.command for item in project_config.validation.values())
@@ -227,5 +300,9 @@ def default_registry(
         else ()
     )
     return RoleRegistry(
-        roles=roles, adapters=adapters, validation_commands=commands, path=path.value
+        roles=roles,
+        adapters=adapters,
+        validation_commands=commands,
+        path=path.value,
+        vendor=vendor.value,
     )

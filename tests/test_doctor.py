@@ -92,7 +92,9 @@ def _by_name(checks: list[Check], name: str) -> Check:
 
 
 def test_cwd_outside_a_git_repository_fails_the_repository_check(tmp_path):
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "git repository")
     assert check.ok is False
     assert "git init" in check.detail
@@ -103,7 +105,9 @@ def test_clean_repo_without_project_config_fails_and_names_init(tmp_path):
     (tmp_path / "README.md").write_text("hello\n")
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     repo_check = _by_name(checks, "git repository")
     assert repo_check.ok is True
@@ -120,7 +124,9 @@ def test_uncommitted_file_fails_repository_clean_with_count_and_instruction(tmp_
     _commit_all(tmp_path)
     (tmp_path / "scratch.txt").write_text("uncommitted\n")
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     clean_check = _by_name(checks, "repository clean")
     assert clean_check.ok is False
@@ -136,7 +142,9 @@ def test_doctor_reports_tracked_files_matching_ignore_rules(tmp_path):
     _run_git("add", "-f", ".coverage", cwd=tmp_path)
     _run_git("commit", "-q", "-m", "track ignored coverage", cwd=tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     check = _by_name(checks, "tracked files matched by gitignore")
     assert check.ok is False
@@ -154,7 +162,9 @@ def test_unstaged_dotfile_modification_keeps_its_leading_character_in_doctor_det
     _commit_all(tmp_path)
     (tmp_path / ".env.example").write_text("KEY=2\n")
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     clean_check = _by_name(checks, "repository clean")
     assert clean_check.ok is False
@@ -171,7 +181,9 @@ def test_multiple_dirty_files_all_named_in_doctor_detail_when_first_is_unstaged(
     (tmp_path / ".env.example").write_text("KEY=2\n")
     (tmp_path / "second.txt").write_text("second\n")
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     clean_check = _by_name(checks, "repository clean")
     assert clean_check.ok is False
@@ -187,7 +199,9 @@ def test_valid_project_config_reports_scope_and_each_validation_command(tmp_path
     (tmp_path / ".ai" / "project.yaml").write_text(VALID_PROJECT_YAML)
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     config_check = _by_name(checks, "project config")
     assert config_check.ok is True
@@ -220,7 +234,7 @@ def test_doctor_reports_availability_of_declared_ignored_validation_files(tmp_pa
     )
     _commit_all(tmp_path)
     missing = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()),
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
         "validation file:ops/template.pptx",
     )
     assert missing.ok is False
@@ -229,7 +243,7 @@ def test_doctor_reports_availability_of_declared_ignored_validation_files(tmp_pa
     (tmp_path / "ops").mkdir()
     (tmp_path / "ops" / "template.pptx").write_bytes(b"synthetic")
     available = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()),
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
         "validation file:ops/template.pptx",
     )
     assert available.ok is True
@@ -246,7 +260,9 @@ def test_reliability_environment_doctor_skips_unrelated_large_ignored_files(tmp_
         unrelated.truncate(64 * 1024 * 1024 + 1)
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     assert _by_name(checks, "project config").ok is True
     assert not any(check.name.startswith("validation file:") for check in checks)
@@ -263,7 +279,9 @@ def test_reliability_environment_doctor_reports_test_command_without_running_it(
     )
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     test_check = _by_name(checks, "validation:test")
     assert test_check.ok is True
@@ -278,7 +296,9 @@ def test_agents_md_present_reports_ok_with_no_detail(tmp_path):
     (tmp_path / "AGENTS.md").write_text("# AGENTS\n")
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     agents_check = _by_name(checks, "AGENTS.md")
     assert agents_check.ok is True
@@ -291,7 +311,9 @@ def test_agents_md_missing_reports_next_action(tmp_path):
     (tmp_path / ".ai" / "project.yaml").write_text(VALID_PROJECT_YAML)
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     agents_check = _by_name(checks, "AGENTS.md")
     assert agents_check.ok is False
@@ -343,7 +365,8 @@ def test_doctor_accepts_matching_generated_contract_with_reordered_lists_and_cus
     _write_contract_fixture(tmp_path, agents, yaml_text)
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is True
@@ -362,7 +385,8 @@ def test_doctor_accepts_matching_generated_contract_with_blank_lines_in_lists(tm
     before = {name: (tmp_path / name).read_bytes() for name in ("AGENTS.md", ".ai/project.yaml")}
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is True
@@ -396,7 +420,8 @@ def test_doctor_detects_contract_drift_after_blank_lines(tmp_path, edit, expecte
     _write_contract_fixture(tmp_path, edit(agents), yaml_text)
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is False
@@ -419,7 +444,8 @@ def test_doctor_reports_incomplete_contract_for_unreadable_command_entries(tmp_p
     _write_contract_fixture(tmp_path, edit(agents), yaml_text)
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is False
@@ -440,7 +466,8 @@ def test_doctor_accepts_generated_contract_with_empty_validation(tmp_path):
     _write_contract_fixture(tmp_path, agents, yaml_text)
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is True
@@ -455,7 +482,8 @@ def test_doctor_reports_scope_and_validation_drift_with_both_values(tmp_path):
     _write_contract_fixture(tmp_path, agents, yaml_text)
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is False
@@ -487,7 +515,8 @@ def test_doctor_reports_incomplete_contract_when_sections_are_unreadable(
     _write_contract_fixture(tmp_path, edit(agents), yaml_text)
 
     check = _by_name(
-        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter()), "AGENTS.md contract"
+        run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()),
+        "AGENTS.md contract",
     )
 
     assert check.ok is False
@@ -500,7 +529,9 @@ def test_malformed_project_yaml_fails_config_check_without_raising(tmp_path):
     (tmp_path / ".ai" / "project.yaml").write_text(MALFORMED_PROJECT_YAML)
     _commit_all(tmp_path)
 
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
 
     config_check = _by_name(checks, "project config")
     assert config_check.ok is False
@@ -570,42 +601,54 @@ def test_codex_without_goals_feature_states_the_exec_fallback(tmp_path):
 
 def test_macos_check_passes_when_platform_reports_darwin(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_module.platform, "system", lambda: "Darwin")
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "macOS")
     assert check.ok is True
 
 
 def test_macos_check_fails_on_a_non_darwin_platform(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_module.platform, "system", lambda: "Linux")
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "macOS")
     assert check.ok is False
 
 
 def test_python_version_check_passes_for_a_supported_version(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_module.sys, "version_info", (3, 14, 0, "final", 0))
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "python >= 3.11")
     assert check.ok is True
 
 
 def test_python_version_check_fails_for_an_unsupported_version(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_module.sys, "version_info", (3, 9, 0, "final", 0))
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "python >= 3.11")
     assert check.ok is False
 
 
 def test_git_available_check_passes_when_git_is_on_path(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_module.shutil, "which", lambda name: "/usr/bin/git")
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "git available")
     assert check.ok is True
 
 
 def test_git_available_check_fails_and_names_install_when_git_is_absent(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_module.shutil, "which", lambda name: None)
-    checks = run_checks(tmp_path, codex=FakeAdapter(), claude=FakeAdapter())
+    checks = run_checks(
+        tmp_path, codex=FakeAdapter(), claude=FakeAdapter(), antigravity=FakeAdapter()
+    )
     check = _by_name(checks, "git available")
     assert check.ok is False
     assert check.detail == "install git"

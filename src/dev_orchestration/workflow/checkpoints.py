@@ -214,6 +214,12 @@ def input_hashes(
             f"this run was started on a different --path: it used --path {manifest.run_path}, "
             f"not --path {current_path}"
         )
+    current_vendor = getattr(registry, "vendor", None)
+    if manifest.run_vendor and current_vendor and manifest.run_vendor != current_vendor:
+        raise CheckpointError(
+            f"this run was started on a different --vendor: it used --vendor "
+            f"{manifest.run_vendor}, not --vendor {current_vendor}"
+        )
     for role in manifest.roles:
         values[f"role:{role}"] = _digest(load_role_prompt(role).encode())
         binding = registry.binding_for(role)

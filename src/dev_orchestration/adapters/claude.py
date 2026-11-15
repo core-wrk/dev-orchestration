@@ -195,55 +195,9 @@ class ClaudeAdapter:
                 request.role, request.endpoint, request.model_alias or "", os.environ
             )
             spend = KeySpend(request.endpoint, os.environ)
-        if request.on_process_started is None:
-            try:
-                proc = subprocess.run(
-                    self.build_command(request),
-                    capture_output=True,
-                    text=True,
-                    cwd=request.cwd,
-                    timeout=timeout,
-                    check=False,
-                    **extra,
-                )
-                stdout, stderr, returncode = proc.stdout, proc.stderr, proc.returncode
-            except subprocess.TimeoutExpired as exc:
-                raise AgentTimeoutError(request.role, timeout, self.name) from exc
-        else:
-            proc = launch_provider(
-                self.build_command(request),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                cwd=request.cwd,
-                start_new_session=True,
-                **extra,
-            )
-            request.on_process_started(proc.pid)
-            try:
-                stdout, stderr = proc.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                if proc.poll() is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        try:
-                            os.killpg(proc.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        proc.wait()
-                    except ProcessLookupError:
-                        pass
-                raise AgentTimeoutError(request.role, timeout, self.name) from exc
-            finally:
-                if request.on_process_finished is not None:
-                    request.on_process_finished()
-            returncode = proc.returncode
-        if returncode < 0:
-            raise AgentInterruptedError(request.role, self.name, -returncode) from (
-                subprocess.CalledProcessError(returncode, self.binary, output=stdout)
-            )
+        stdout, stderr, returncode = run_provider_command(
+            self.build_command(request), request, self.name, timeout, **extra
+        )
         output = _decode_output(stdout)
         try:
             envelope = json.loads(stdout)
@@ -273,6 +227,66 @@ class ClaudeAdapter:
             stderr=stderr or "",
             diagnostic=diagnostic,
         )
+
+
+def run_provider_command(
+    cmd: list[str], request: AgentRequest, provider: str, timeout: int, **extra: object
+) -> tuple[str, str, int]:
+    """Run one headless provider call; returns (stdout, stderr, returncode).
+
+    Raises AgentTimeoutError on timeout (killing the process group when the run
+    tracks the provider's PID) and AgentInterruptedError when a signal ends it.
+    """
+    if request.on_process_started is None:
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                cwd=request.cwd,
+                timeout=timeout,
+                check=False,
+                **extra,
+            )
+            stdout, stderr, returncode = proc.stdout, proc.stderr, proc.returncode
+        except subprocess.TimeoutExpired as exc:
+            raise AgentTimeoutError(request.role, timeout, provider) from exc
+    else:
+        proc = launch_provider(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=request.cwd,
+            start_new_session=True,
+            **extra,
+        )
+        request.on_process_started(proc.pid)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
+                except ProcessLookupError:
+                    pass
+            raise AgentTimeoutError(request.role, timeout, provider) from exc
+        finally:
+            if request.on_process_finished is not None:
+                request.on_process_finished()
+        returncode = proc.returncode
+    if returncode < 0:
+        raise AgentInterruptedError(request.role, provider, -returncode) from (
+            subprocess.CalledProcessError(returncode, cmd[0], output=stdout)
+        )
+    return stdout, stderr or "", returncode
 
 
 def claude_call_usage(

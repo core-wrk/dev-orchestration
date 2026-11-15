@@ -23,7 +23,7 @@ NEXT_ACTION: dict[RunState, str] = {
     RunState.REMEDIATION: "blocking findings are being addressed",
     RunState.FINAL_VERIFICATION: "acceptance criteria are being verified",
     RunState.PAUSED_USAGE: "resume after the provider's usage window resets",
-    RunState.PAUSED_INTERRUPTED: "run `dev-orch resume RUN_ID --path PATH` (the path it started on) after inspecting the interruption",
+    RunState.PAUSED_INTERRUPTED: "run `dev-orch resume RUN_ID --path PATH` (the --path and --vendor it started on) after inspecting the interruption",
     RunState.COMPLETE_LOCAL: "review the local branch; dev-orch never pushes, merges, or deploys",
     RunState.BLOCKED: "inspect the last event and make the required human decision",
     RunState.ESCALATED: "inspect the last event and resolve the safety escalation",

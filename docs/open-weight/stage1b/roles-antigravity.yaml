@@ -1,0 +1,3 @@
+# --vendor antigravity acceptance run: no per-repo role settings, so every role
+# comes from the antigravity vendor set (Gemini 3.8 Flash through `agy`).
+roles: {}

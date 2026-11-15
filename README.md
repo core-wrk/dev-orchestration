@@ -37,6 +37,37 @@ A run keeps its path. Resuming, restarting or retrying it on a different path is
 refused. `status` and the scheduler read the path the run was started on. Only
 `subscription` runs can be linked to a cloud session.
 
+### Choosing a vendor on the subscription path
+
+When one subscription has run out, `--path subscription --vendor NAME` starts runs
+on another. `--vendor` is optional and only allowed with `--path subscription`.
+
+| `--vendor` | Planning and review | Every other role |
+|---|---|---|
+| `mix` (default) | today's Claude and Codex split | |
+| `claude` | Claude Opus | Claude Sonnet |
+| `codex` | Codex Sol | Codex Luna |
+| `antigravity` | Gemini 3.8 Flash, high effort | the same; the classifier runs at low effort |
+
+Your own role settings still apply on top. In a one-vendor mode, a setting that
+puts a role on another vendor is refused, naming the role. `adapter: antigravity`
+can also be used in your own role settings, including under `--path custom`.
+
+The `antigravity` vendor drives Google's `agy` command-line tool (found on `PATH`
+or at `~/.gemini/bin/agy`) on your Antigravity plan; `dev-orch doctor` checks it.
+Reviewers run in its plan mode, which refuses file edits. The worker may edit files
+and run only the project's validation commands and read-only commands, as the
+Claude worker does; the prompt lists those commands. Every role may read files
+under your home folder (for example the decisions register), not only its working
+folder.
+
+Limits:
+
+- A run keeps its vendor. A run started on Codex cannot be resumed on Claude.
+- dev-orch cannot read the Antigravity quota, so it cannot pause before it runs out.
+- If the Antigravity worker tries a command outside its allow-list, `agy` ends the
+  turn with an empty reply and the run fails with that refusal recorded.
+
 ## Releasing
 
 Other repos and the scheduler run a frozen copy of `dev-orch`, so editing or switching
