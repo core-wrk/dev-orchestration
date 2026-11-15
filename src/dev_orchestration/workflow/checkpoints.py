@@ -208,6 +208,12 @@ def input_hashes(
         if not path.is_file():
             raise CheckpointError("saved seed patch is missing")
         values[manifest.seed_patch_artifact] = _digest(path.read_bytes())
+    current_path = getattr(registry, "path", None)
+    if manifest.run_path and current_path and manifest.run_path != current_path:
+        raise CheckpointError(
+            f"this run was started on a different --path: it used --path {manifest.run_path}, "
+            f"not --path {current_path}"
+        )
     for role in manifest.roles:
         values[f"role:{role}"] = _digest(load_role_prompt(role).encode())
         binding = registry.binding_for(role)
@@ -218,7 +224,9 @@ def input_hashes(
             saved.reasoning,
             saved.timeout_seconds,
         ):
-            raise CheckpointError(f"role binding changed: {role}")
+            raise CheckpointError(
+                f"role binding changed: {role} (was this run started on a different --path?)"
+            )
         adapter = registry.adapters.get(saved.adapter)
         binary = getattr(adapter, "binary", None)
         if saved.resolved_binary != (str(binary) if binary is not None else None):

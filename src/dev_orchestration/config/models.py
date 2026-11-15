@@ -165,6 +165,8 @@ class EndpointConfig(BaseModel):
 
 
 class RoleConfig(BaseModel):
+    # `deepseek` is shorthand for the claude adapter pointed at OpenRouter with the
+    # global `deepseek_model`; the registry expands it.
     adapter: str
     model: str | None = None
     reasoning: str | None = None
@@ -186,4 +188,7 @@ class GlobalConfig(BaseModel):
     schema_version: str = "1.0"
     worktree_root: str = "~/.dev-orchestration/worktrees"
     codex_binary: str | None = None
+    # The OpenRouter model (or preset) behind `adapter: deepseek` roles. The preset pins
+    # routing to zero-retention providers; it is defined in the OpenRouter console.
+    deepseek_model: str = "@preset/dorch-deepseek"
     roles: dict[str, RoleConfig] = Field(default_factory=dict)

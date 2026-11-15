@@ -1,4 +1,42 @@
 
+## Choosing a run path
+
+Every command that starts or continues model work (`run`, `resume`, `restart`,
+`retry`, `approve`) needs `--path`. Leaving it out is an error. Each start prints
+which provider does each role.
+
+- `--path subscription` runs Claude and Codex through your own plans, as before.
+  It needs the `claude` and `codex` programs, signed in. It refuses any role
+  assigned to DeepSeek.
+- `--path deepseek` runs all seven roles on hosted DeepSeek through OpenRouter,
+  using the `claude` program pointed at OpenRouter. It needs `OPENROUTER_API_KEY`
+  set, and stops before launching anything without it. It refuses any role
+  assigned elsewhere.
+- `--path custom` starts from the subscription roles and applies your own
+  assignments from `~/.dev-orchestration/config.yaml` and `.ai/project.yaml`
+  (project wins). At least one role must be on DeepSeek; otherwise use
+  `subscription`. Example `.ai/project.yaml` block:
+
+  ```yaml
+  roles:
+    implementation_worker:
+      adapter: deepseek
+    verifier:
+      adapter: codex
+      model: luna
+  ```
+
+`adapter: deepseek` uses the OpenRouter model named by `deepseek_model` in
+`~/.dev-orchestration/config.yaml` (default `@preset/dorch-deepseek`). That
+preset, set up in the OpenRouter console, limits routing to providers that keep
+no data. Any role on DeepSeek sends everything it is given (request, plan, code
+and context files) to those providers, so check the preset before using either
+DeepSeek path on private code.
+
+A run keeps its path. Resuming, restarting or retrying it on a different path is
+refused. `status` and the scheduler read the path the run was started on. Only
+`subscription` runs can be linked to a cloud session.
+
 ## Releasing
 
 Other repos and the scheduler run a frozen copy of `dev-orch`, so editing or switching
@@ -11,7 +49,7 @@ branches in this checkout never disturbs work in progress.
 
 ## Recovering an implementation
 
-`dev-orch restart RUN_ID --reason "Describe the correction"` starts a linked
+`dev-orch restart RUN_ID --path PATH --reason "Describe the correction"` starts a linked
 attempt from a failed or escalated run, carries its existing implementation into
 a new isolated worktree, and runs validation, implementation review, and final
 verification without repeating planning or asking an agent to edit the code.

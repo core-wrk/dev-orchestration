@@ -108,6 +108,8 @@ class RunManifest(BaseModel):
     context_conflicts: list[str] = Field(default_factory=list)
     config_layers: list[dict] = Field(default_factory=list)
     roles: dict[str, RoleBinding] = Field(default_factory=dict)
+    # The --path the run was started on; None for runs saved before the switch existed.
+    run_path: str | None = None
     git: GitBlock = Field(default_factory=GitBlock)
     resolved_config: dict = Field(default_factory=dict)
     status: RunState = RunState.CREATED

@@ -305,7 +305,7 @@ def _record_roles(store, registry: RoleRegistry) -> None:
             timeout_seconds=binding.timeout_seconds,
             resolved_binary=str(binary) if binary is not None else None,
         )
-    store.update_manifest(roles=roles)
+    store.update_manifest(roles=roles, run_path=getattr(registry, "path", None))
     store.write_json_artifact(
         "roles.json", {role: value.model_dump(mode="json") for role, value in roles.items()}
     )
@@ -1067,6 +1067,7 @@ def execute_run(
                 name: UsageAwareAdapter(adapter, auto_resume=auto_resume, store=store)
                 for name, adapter in registry.adapters.items()
             },
+            path=getattr(registry, "path", None),
         )
         store.update_manifest(auto_resume=auto_resume)
         if retry_resolution_reason:

@@ -699,6 +699,7 @@ def restart_run(
                 "acceptance_contract_artifact": None,
                 "validation_artifact": None,
                 "roles": original.roles,
+                "run_path": original.run_path,
                 "config_layers": [
                     project_config.model_dump(mode="json"),
                     *original.config_layers[1:],

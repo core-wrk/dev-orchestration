@@ -173,7 +173,8 @@ def run_dev_orch(
     workspace = run_dir / "workspace"
     request = (run_dir / "request.md").read_text(encoding="utf-8").strip()
     criteria = json.loads((run_dir / "criteria.json").read_text(encoding="utf-8"))
-    cmd = [str(DEV_ORCH), "run", request, "--goal", EPICS[test_id].get("goal", test_id)]
+    cmd = [str(DEV_ORCH), "run", request, "--path", "deepseek",
+           "--goal", EPICS[test_id].get("goal", test_id)]  # fmt: skip
     for criterion in criteria:
         cmd += ["--criterion", criterion]
     started = time.monotonic()

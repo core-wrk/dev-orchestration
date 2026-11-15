@@ -11,7 +11,13 @@ import yaml
 
 from dev_orchestration import doctor as doctor_module
 from dev_orchestration import release
-from dev_orchestration.adapters.registry import ReadOnlyRoleUnsupportedError, default_registry
+from dev_orchestration.adapters.registry import (
+    ReadOnlyRoleUnsupportedError,
+    RunPath,
+    RunPathError,
+    default_registry,
+    provider_label,
+)
 from dev_orchestration.artifacts.goals import GoalError, GoalLedger
 from dev_orchestration.artifacts.store import (
     CheckpointError,
@@ -102,6 +108,7 @@ EXPECTED_ERRORS = (
     ResumeRefused,
     LegacyRecoveryError,
     SchedulerError,
+    RunPathError,
 )
 
 app = typer.Typer(
@@ -206,6 +213,28 @@ def _global_config(path: Path | None = None) -> GlobalConfig:
     return GlobalConfig.model_validate(yaml.safe_load(target.read_text(encoding="utf-8")) or {})
 
 
+PATH_HELP = (
+    "Where model work runs: subscription (Claude and Codex plans), deepseek (every role on "
+    "hosted DeepSeek through OpenRouter), or custom (your per-role assignments, at least one "
+    "on DeepSeek). Required."
+)
+PATH_OPTION = typer.Option(..., "--path", help=PATH_HELP, case_sensitive=False)
+
+
+def _registry(config: ProjectConfig, global_config: GlobalConfig, path: RunPath | str):
+    """Build the registry for a starting or continuing run and show who does each role."""
+    registry = default_registry(config, global_config, path=path)
+    typer.echo(f"--path {registry.path}", err=True)
+    for role, binding in registry.roles.items():
+        typer.echo(f"  {role:24} {provider_label(binding)}", err=True)
+    return registry
+
+
+def _saved_path(store: RunStore) -> str:
+    """The path a saved run was started on; runs saved before the switch used subscription."""
+    return store.read_manifest().run_path or RunPath.SUBSCRIPTION.value
+
+
 def _report_plan_review_reuse(outcome) -> None:
     for event in read_events(outcome.store_root):
         if event.get("event") == "plan_review_reused":
@@ -260,6 +289,7 @@ def run(
     seed_patch: Path | None = typer.Option(  # noqa: B008
         None, "--seed-patch", help="Apply a patch to the isolated worktree before implementation"
     ),
+    path: RunPath = PATH_OPTION,
 ) -> None:
     """Execute one local run. It never pushes, merges, or deploys."""
     criteria = list(criterion or [])
@@ -294,7 +324,7 @@ def run(
             except ValueError as exc:
                 raise UnsupportedTierError(f"unknown or unsupported tier {tier!r}") from exc
         global_config = _global_config()
-        registry = default_registry(config, global_config)
+        registry = _registry(config, global_config, path)
         outcome = execute_run(
             repo,
             config,
@@ -327,6 +357,7 @@ def approve(
     checkout: Path | None = typer.Option(  # noqa: B008
         None, "--checkout", help="Restored cloud worktree path"
     ),
+    path: RunPath = PATH_OPTION,
 ) -> None:
     """Approve the saved plan for a linked cloud run; resume separately in that session."""
     try:
@@ -335,7 +366,7 @@ def approve(
         digest = approve_run(
             repo,
             config,
-            default_registry(config, _global_config()),
+            _registry(config, _global_config(), path),
             run_id,
             restored_worktree=checkout.resolve() if checkout is not None else None,
         )
@@ -347,7 +378,7 @@ def approve(
         f" --checkout {shlex.quote(str(checkout.resolve()))}" if checkout is not None else ""
     )
     typer.echo(
-        f"In the linked cloud checkout, run: dev-orch resume {run_id} "
+        f"In the linked cloud checkout, run: dev-orch resume {run_id} --path {path.value} "
         f"--checkpoint-digest {digest}{checkout_arg}"
     )
 
@@ -367,12 +398,13 @@ def resume(
     checkpoint_digest: str | None = typer.Option(
         None, "--checkpoint-digest", help="Expected SHA-256 of the saved checkpoint"
     ),
+    path: RunPath = PATH_OPTION,
 ) -> None:
     """Continue the first unfinished stage of an interrupted run."""
     try:
         repo = discover_repo(Path.cwd())
         config = _project_config(repo)
-        registry = default_registry(config, _global_config())
+        registry = _registry(config, _global_config(), path)
         outcome = resume_run(
             repo,
             config,
@@ -404,6 +436,12 @@ def cloud_link(
     """Link an intact paused run to an existing cloud session."""
     try:
         repo = discover_repo(Path.cwd())
+        saved = RunStore(repo.root, run_id)
+        if (saved.root / "manifest.json").is_file() and _saved_path(saved) != "subscription":
+            raise RunPathError(
+                f"run {run_id} was started on --path {_saved_path(saved)}; "
+                "only --path subscription runs can be linked to a cloud session"
+            )
         session = link_cloud_session(
             repo,
             run_id,
@@ -438,7 +476,10 @@ def status(run_id: str | None = typer.Argument(None, help="Run id to inspect")) 
             try:
                 config = _project_config(repo)
                 blocker = resume_blocker(
-                    repo, config, default_registry(config, _global_config()), selected
+                    repo,
+                    config,
+                    default_registry(config, _global_config(), path=_saved_path(store)),
+                    selected,
                 )
             except EXPECTED_ERRORS as exc:
                 blocker = str(exc)
@@ -447,7 +488,10 @@ def status(run_id: str | None = typer.Argument(None, help="Run id to inspect")) 
             try:
                 config = _project_config(repo)
                 restart_info = restart_status(
-                    repo, config, default_registry(config, _global_config()), selected
+                    repo,
+                    config,
+                    default_registry(config, _global_config(), path=_saved_path(store)),
+                    selected,
                 )
             except EXPECTED_ERRORS as exc:
                 restart_info = f"Restart: unavailable: {exc}"
@@ -486,6 +530,7 @@ def restart(
     patch: Path | None = typer.Option(  # noqa: B008
         None, "--patch", help="Replacement patch against the saved base"
     ),
+    path: RunPath = PATH_OPTION,
 ) -> None:
     """Recheck an existing implementation in a new linked run."""
     try:
@@ -495,7 +540,7 @@ def restart(
         outcome = restart_run(
             repo,
             config,
-            default_registry(config, global_config),
+            _registry(config, global_config, path),
             run_id,
             Path(global_config.worktree_root).expanduser(),
             from_stage=from_stage,
@@ -531,6 +576,7 @@ def retry(
         "--review-escalation-reason",
         help="Resolution explaining why the implementation review escalation can be retried",
     ),
+    path: RunPath = PATH_OPTION,
 ) -> None:
     """Relaunch a run that died after its plan was approved, continuing its saved change."""
     try:
@@ -613,7 +659,7 @@ def retry(
         outcome = execute_run(
             repo,
             config,
-            default_registry(config, global_config),
+            _registry(config, global_config, path),
             old.request_text,
             Path(global_config.worktree_root).expanduser(),
             goal_id=old.goal_id,
@@ -786,7 +832,9 @@ def scheduler_tick() -> None:
         try:
             repo = discover_repo(repo_root)
             config = _project_config(repo)
-            registry = default_registry(config, _global_config())
+            registry = default_registry(
+                config, _global_config(), path=_saved_path(RunStore(repo.root, run_id))
+            )
             outcome = resume_due(repo, config, registry, run_id, scheduler_queue=queue)
             if isinstance(outcome, CloudDelivery):
                 typer.echo(

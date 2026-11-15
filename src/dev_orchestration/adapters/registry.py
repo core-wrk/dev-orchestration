@@ -3,12 +3,15 @@
 Nowhere else in the codebase should a model name appear.
 """
 
+import os
+from collections.abc import Mapping
+from enum import StrEnum
 from pathlib import Path
 
 from dev_orchestration.adapters.base import AgentAdapter, AgentRequest
 from dev_orchestration.adapters.claude import READ_ONLY_TOOLS, ClaudeAdapter
 from dev_orchestration.adapters.codex import CodexAdapter, discover_codex
-from dev_orchestration.config.models import GlobalConfig, ProjectConfig, RoleConfig
+from dev_orchestration.config.models import EndpointConfig, GlobalConfig, ProjectConfig, RoleConfig
 
 # Only the implementation worker may edit the worktree. Both adapters must
 # enforce this boundary for every other role, regardless of its prompt.
@@ -55,10 +58,13 @@ class RoleRegistry:
         roles: dict[str, RoleConfig],
         adapters: dict[str, AgentAdapter],
         validation_commands: tuple[str, ...] = (),
+        path: str | None = None,
     ) -> None:
         self.validation_commands = validation_commands
         self.roles = roles
         self.adapters = adapters
+        # The --path that built this registry; None for registries built directly (tests).
+        self.path = path
 
     def binding_for(self, role: str) -> RoleConfig:
         try:
@@ -115,20 +121,99 @@ class RoleRegistry:
         )
 
 
+class RunPath(StrEnum):
+    """Where a run's model work goes. Every command that runs models names one."""
+
+    SUBSCRIPTION = "subscription"
+    DEEPSEEK = "deepseek"
+    CUSTOM = "custom"
+
+
+class RunPathError(ValueError):
+    """The role assignments do not fit the chosen --path."""
+
+
+OPENROUTER = EndpointConfig(base_url="https://openrouter.ai/api", api_key_env="OPENROUTER_API_KEY")
+# Measured in Stage 1B: hosted DeepSeek needs the worker's long timeout in every role.
+DEEPSEEK_TIMEOUT_SECONDS = 1800
+
+
+def _expand(binding: RoleConfig, deepseek_model: str) -> RoleConfig:
+    if binding.adapter != "deepseek":
+        return binding
+    return RoleConfig(
+        adapter="claude",
+        model=binding.model or deepseek_model,
+        reasoning=binding.reasoning,
+        timeout_seconds=binding.timeout_seconds or DEEPSEEK_TIMEOUT_SECONDS,
+        endpoint=OPENROUTER,
+    )
+
+
+def is_hosted(binding: RoleConfig) -> bool:
+    """True when the role's requests go to a hosted API rather than a subscription."""
+    return binding.endpoint is not None
+
+
+def provider_label(binding: RoleConfig) -> str:
+    if is_hosted(binding):
+        host = binding.endpoint.base_url.split("//", 1)[-1].split("/", 1)[0]
+        return f"DeepSeek via {host} ({binding.model})"
+    return f"{binding.adapter.capitalize()} subscription ({binding.model})"
+
+
+def _check_path(path: RunPath, roles: dict[str, RoleConfig], environ: Mapping[str, str]) -> None:
+    hosted = sorted(role for role, binding in roles.items() if is_hosted(binding))
+    where = "~/.dev-orchestration/config.yaml or .ai/project.yaml"
+    if path is RunPath.SUBSCRIPTION and hosted:
+        raise RunPathError(
+            f"--path subscription, but role {hosted[0]!r} is assigned to DeepSeek in {where}. "
+            "Use --path custom to mix, or remove that assignment."
+        )
+    if path is RunPath.DEEPSEEK:
+        others = sorted(set(roles) - set(hosted))
+        if others:
+            raise RunPathError(
+                f"--path deepseek, but role {others[0]!r} is assigned to "
+                f"{provider_label(roles[others[0]])} in {where}. "
+                "Use --path custom to mix, or remove that assignment."
+            )
+    if path is RunPath.CUSTOM and not hosted:
+        raise RunPathError(
+            f"--path custom, but no role is assigned to DeepSeek in {where}. "
+            "Add `adapter: deepseek` to at least one role, or use --path subscription."
+        )
+    for role in hosted:
+        key = roles[role].endpoint.api_key_env
+        if not environ.get(key, "").strip():
+            raise RunPathError(f"role {role!r} runs on DeepSeek but {key} is not set")
+
+
 def default_registry(
     project_config: ProjectConfig | None = None,
     global_config: GlobalConfig | None = None,
+    *,
+    path: RunPath | str,
+    environ: Mapping[str, str] | None = None,
 ) -> RoleRegistry:
-    """Bind roles with framework < global < project precedence."""
+    """Bind roles with path < global < project precedence, then check them against the path."""
+    path = RunPath(path)
     global_config = global_config or GlobalConfig()
-    roles = dict(DEFAULT_ROLES)
+    if path is RunPath.DEEPSEEK:
+        roles = {role: RoleConfig(adapter="deepseek") for role in DEFAULT_ROLES}
+    else:
+        roles = dict(DEFAULT_ROLES)
     roles.update(global_config.roles)
     if project_config is not None:
         roles.update(project_config.roles)
+    roles = {
+        role: _expand(binding, global_config.deepseek_model) for role, binding in roles.items()
+    }
     # Dependency analysis inherits the independently configured verifier binding
     # unless a repository explicitly supplies its own role binding.
     if project_config is not None and project_config.context.dependency_discovery:
         roles.setdefault("dependency_analyst", roles["verifier"])
+    _check_path(path, roles, os.environ if environ is None else environ)
     codex_override = None
     if global_config.codex_binary:
         codex_override = Path(global_config.codex_binary).expanduser()
@@ -141,4 +226,6 @@ def default_registry(
         if project_config is not None
         else ()
     )
-    return RoleRegistry(roles=roles, adapters=adapters, validation_commands=commands)
+    return RoleRegistry(
+        roles=roles, adapters=adapters, validation_commands=commands, path=path.value
+    )

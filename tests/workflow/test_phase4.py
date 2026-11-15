@@ -271,7 +271,17 @@ def _restart(tmp_path, monkeypatch, *, review, answers):
     adapter.run = scripted
     adapter.seen.clear()
     result = CliRunner().invoke(
-        app, ["restart", source_id, "--from", "validation", "--reason", "recheck"]
+        app,
+        [
+            "restart",
+            "--path",
+            "subscription",
+            source_id,
+            "--from",
+            "validation",
+            "--reason",
+            "recheck",
+        ],
     )
     return result, adapter, _latest_manifest(root)
 

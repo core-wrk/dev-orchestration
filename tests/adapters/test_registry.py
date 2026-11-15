@@ -159,7 +159,7 @@ def test_project_roles_override_global_which_override_framework_defaults():
             "classifier": RoleConfig(adapter="claude", model="opus"),
         }
     )
-    registry = default_registry(project, global_config)
+    registry = default_registry(project, global_config, path="subscription")
     assert registry.binding_for("planner").adapter == "claude"
     assert registry.binding_for("planner").model == "opus"
     assert registry.binding_for("classifier").adapter == "claude"
@@ -169,5 +169,6 @@ def test_project_roles_override_global_which_override_framework_defaults():
 def test_default_registry_without_configuration_uses_framework_defaults():
     from dev_orchestration.adapters.registry import default_registry
 
-    registry = default_registry()
+    registry = default_registry(path="subscription")
     assert registry.roles == DEFAULT_ROLES
+    assert registry.path == "subscription"
