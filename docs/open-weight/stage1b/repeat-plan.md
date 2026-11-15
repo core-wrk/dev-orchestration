@@ -1,64 +1,42 @@
-# Plan: three repeats of every Stage 1B goal on configuration A (not run)
+# Plan: one fresh run of each Stage 1B goal on configuration A (not run)
+
+Revised 2026-11-14 to a tiny version that fits the existing key limit. The earlier version was
+18 runs at about $8–9 and needed the key raised to $70. It is dropped.
 
 ## Goal
 
-Find out how reliably configuration A (DeepSeek V4.1 Flash in every role) finishes and passes
-each of the six Stage 1B goals when the framework stays fixed, and get a firm per-run cost for
-A before configuration C is considered. So far each goal has one or two runs, taken under
-three different framework versions, so none of the results can be compared with another.
+Get a firm cost for configuration A (DeepSeek V4.1 Flash in every role) and a first look at
+whether its results hold up on the current, frozen framework. Every earlier A result came from
+a different framework version, so none can be compared with another.
 
 ## What will run
 
-- **Goals:** I1 (092), I2 (094), I3 (093 goal 1), I4 (093 goal 2), I5 (095) and I6 (091), each
-  three times: **18 runs**. I1 is included as the control, because it has not yet run on the
-  current framework.
-- **Framework:** frozen at the current commit. It carries the version 2 prompts and the repair
-  guard. Prompts, role files, requests and hidden tests do not change between runs.
-- **Same settings as before:** DeepSeek through `@preset/dorch-deepseek` (DeepInfra, then
-  Parasail), the macOS sandbox, no Anthropic login, $3 and 3 hours per run.
-- **Six lanes in parallel**, one per goal, each running its three repeats one after another.
-  A fresh copy of the snapshot is used every time, so repeats do not affect each other.
-  Expected time: about 3 hours.
+- **Six runs, one per goal:** I1 (092), I2 (094), I3 (093 goal 1), I4 (093 goal 2), I5 (095),
+  I6 (091). All start at once. Each takes 40–110 minutes, so about 2 hours in all.
+- **Frozen framework** (current commit: version 2 prompts and the repair guard). Prompts, role
+  file, requests and hidden tests are unchanged from the last runs. Same sandbox and presets.
+- Fresh snapshot per run. Results are labelled `a-r1`.
 
-## What is recorded
+## Cost: about $1.70, hard stop at $3.50
 
-Per run: final state, hidden-test result and per-check score, escalation cause, review and
-repair rounds, guard events, time, and tokens by role. Per goal, after its third run: how many
-runs finished (`COMPLETE_LOCAL`), how many passed every hidden test, and the lowest, middle and
-highest check score. I will send an update as each goal's third run finishes.
+- **Expected:** about $1.30 by token estimate, times the 1.35 factor the last stage showed, is
+  about **$1.70 billed**. That is the mean cost per goal from A's runs so far.
+- **Hard stop:** a watcher checks the key's usage every minute and ends all six runs if they
+  have cost more than **$3.50 together**. Each run is also capped at about $0.95 billed.
+- **No key increase.** The key has $13.69 left; even the hard stop uses a quarter of it.
+- **Exact figure:** nothing else will use the key while these run, so the key's movement is
+  the exact cost of the six runs, not an estimate. That settles A's cost per run.
 
-## Cost
+## What it will and will not tell us
 
-About **$8–9 billed** for the 18 runs (range $7–11), from about $0.35 per run by token estimate
-times the 1.35 factor the last stage showed. The key has about $14 left after the planned
-work. **Please raise the key limit to $70** so a long review loop cannot stop a lane. No other
-OpenRouter calls will run during the repeats, so the key's total movement will equal the cost of
-these 18 runs. That gives an exact cost for A instead of an estimate.
-
-## How the result will be read
-
-- Figures are descriptive. Eighteen runs cannot show a 90–95% completion rate, only a rough
-  range with a wide margin.
-- **Moves forward** for a goal if at least two of its three runs pass every hidden test.
-- **Needs work first** if fewer than one run in three passes every hidden test across the
-  stage. Then the next step is a framework or prompt change (I2's planning gap is the first
-  candidate), not more runs.
-- Escalations are reported by cause. A cause that appears in two or more runs is a framework
-  finding, as repair scope and scratch files were.
-
-## Risks
-
-- **I2 will probably repeat its low score** (4/11 and 2/11 so far) because its plan leaves out
-  details the hidden tests need. The repeats will show that clearly, but will not improve it.
-- **Eighteen runs share one machine and one key.** If a lane stalls on a provider outage, the
-  provider's per-day usage export (available after midnight UTC) shows whether the fallback
-  provider was used.
-- **A repeat that finishes by luck** is not evidence of reliability; the three-run spread per
-  goal is what counts.
+- **It gives:** an exact cost per run for A; whether each goal finishes and what it scores on
+  the frozen framework, set beside the earlier results; and any new escalation cause.
+- **It does not give** a reliability rate. One run per goal cannot separate a real difference
+  from run-to-run variation, as B's I3 showed (escalated, 11/11, escalated). Reading it as more
+  than a spot check would be a mistake.
+- If a result looks worth probing (I3 or I5 varied most), two more runs of that goal cost about
+  $0.50 and can be added afterwards, separately.
 
 ## Needs before starting
 
-1. Raise the key limit to $70.
-2. A small launcher change so results are labelled per repeat (`a-r1`, `a-r2`, `a-r3`) and each
-   lane takes one goal. About 10 lines.
-3. Your go-ahead.
+Your go-ahead. `repeat_a.py` is written and checked; it starts nothing until it is run.
