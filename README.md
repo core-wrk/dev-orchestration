@@ -65,7 +65,7 @@ Limits:
 
 - A run keeps its vendor unless you ask to switch it (see below). A run started on
   Codex cannot be resumed on Claude without `--switch-vendor`.
-- dev-orch cannot read the Antigravity quota, so it cannot pause before it runs out.
+- dev-orch cannot read the Antigravity quota ahead of time. When `agy` reports the quota is used up, the run pauses until the reset time it gives (like Claude and Codex), or you can switch vendor.
 - If the Antigravity worker tries a command outside its allow-list, `agy` ends the
   turn with an empty reply and the run fails with that refusal recorded.
 

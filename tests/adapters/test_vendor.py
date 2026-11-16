@@ -188,3 +188,32 @@ def test_reads_are_allowed_under_home_only(tmp_path):
     allowed = json.loads(cmd[cmd.index("--settings") + 1])["permissions"]["allow"]
     assert f"read_file({Path.home()})" in allowed
     assert "read_file(/)" not in allowed
+
+
+def test_quota_error_becomes_a_usage_pause_with_its_reset_time(tmp_path, monkeypatch):
+    from dev_orchestration.adapters.usage import rejection
+
+    stderr = (
+        "error: Individual quota reached. Please upgrade your subscription to increase your "
+        'limits. Resets in 2h30m0s.\nAGY_ERROR: {"status":"RESOURCE_EXHAUSTED"}'
+    )
+    monkeypatch.setattr(
+        "dev_orchestration.adapters.antigravity.run_provider_command",
+        lambda *_, **__: ("", stderr, 3),
+    )
+    result = AntigravityAdapter(binary="agy").run(_request(tmp_path))
+    observation = rejection(result)
+    assert observation is not None
+    assert observation.state == "exhausted"
+    waited = observation.reset_at - result.completed_at
+    assert 2 * 3600 + 29 * 60 < waited.total_seconds() < 2 * 3600 + 31 * 60
+
+
+def test_other_failures_are_not_a_usage_pause(tmp_path, monkeypatch):
+    from dev_orchestration.adapters.usage import rejection
+
+    monkeypatch.setattr(
+        "dev_orchestration.adapters.antigravity.run_provider_command",
+        lambda *_, **__: ("", "error: something broke", 1),
+    )
+    assert rejection(AntigravityAdapter(binary="agy").run(_request(tmp_path))) is None

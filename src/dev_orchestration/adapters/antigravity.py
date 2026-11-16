@@ -6,9 +6,10 @@ allow-listed through `--settings` is refused, and the refusal ends the turn.
 """
 
 import json
+import re
 import shutil
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from dev_orchestration.adapters.base import (
@@ -152,6 +153,9 @@ class AntigravityAdapter:
                     "denied_actions": denied,
                 }
                 returncode = returncode or 1
+        quota = quota_diagnostic(stderr, datetime.now(UTC)) if returncode else None
+        if quota is not None:
+            diagnostic = quota
         return AgentResult(
             provider=self.name,
             model=request.model_alias,
@@ -163,6 +167,31 @@ class AntigravityAdapter:
             stderr=stderr,
             diagnostic=diagnostic,
         )
+
+
+_QUOTA = re.compile(r"RESOURCE_EXHAUSTED|quota reached", re.IGNORECASE)
+_RESETS_IN = re.compile(r"Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", re.IGNORECASE)
+
+
+def quota_diagnostic(stderr: str, now: datetime) -> dict | None:
+    """Turn agy's plan-quota error into dev-orch's usage-limit signal, so the run pauses
+    until the reset instead of escalating. agy reports e.g. "Individual quota reached.
+    ... Resets in 156h28m49s." with status RESOURCE_EXHAUSTED."""
+    if not _QUOTA.search(stderr):
+        return None
+    reset_at = None
+    match = _RESETS_IN.search(stderr)
+    if match and any(match.groups()):
+        hours, minutes, seconds = (int(part or 0) for part in match.groups())
+        reset_at = (now + timedelta(hours=hours, minutes=minutes, seconds=seconds)).isoformat()
+    first_line = next((line for line in stderr.splitlines() if line.strip()), stderr)
+    return {
+        "type": "error",
+        "is_error": True,
+        "code": "usageLimitExceeded",
+        "error": f"Antigravity usage limit reached: {first_line.strip()}",
+        "reset_at": reset_at,
+    }
 
 
 def decode_output(envelope: object, stdout: str) -> dict | str:
