@@ -28,10 +28,13 @@ which provider does each role.
 
 `adapter: deepseek` uses the OpenRouter model named by `deepseek_model` in
 `~/.dev-orchestration/config.yaml` (default `@preset/dorch-deepseek`). That
-preset, set up in the OpenRouter console, limits routing to providers that keep
-no data. Any role on DeepSeek sends everything it is given (request, plan, code
-and context files) to those providers, so check the preset before using either
-DeepSeek path on private code.
+preset, set up in the OpenRouter console, must limit routing to providers that
+do not train on your data and have zero data retention (ZDR). Any role on
+DeepSeek sends everything it is given (request, plan, code and context files)
+to those providers, so confirm the preset has both settings (provider
+preferences: data collection set to deny, ZDR only) before using either
+DeepSeek path on private code. dev-orch cannot verify the preset itself; it
+only names it.
 
 A run keeps its path. Resuming, restarting or retrying it on a different path is
 refused. `status` and the scheduler read the path the run was started on. Only
