@@ -36,7 +36,7 @@ def test_mix_is_todays_defaults():
     [
         ("claude", "claude-opus-5-5", "claude-sonnet-5-5"),
         ("codex", "sol", "luna"),
-        ("antigravity", "gemini-3.8-flash-high", "gemini-3.8-flash-high"),
+        ("antigravity", "gemini-4-neon-high", "gemini-4-neon-high"),
     ],
 )
 def test_one_vendor_puts_every_role_on_that_vendor(vendor, planner, worker):
@@ -47,6 +47,20 @@ def test_one_vendor_puts_every_role_on_that_vendor(vendor, planner, worker):
     assert built.roles["implementation_worker"].model == worker
     assert built.roles["implementation_worker"].timeout_seconds == 1800
     assert built.vendor == vendor
+
+
+def test_antigravity_vendor_uses_gemini_4_role_defaults():
+    built = default_registry(path="subscription", vendor="antigravity", environ={})
+    assert {role: binding.model for role, binding in built.roles.items()} == {
+        "classifier": "gemini-4-hydrogen-low",
+        "planner": "gemini-4-neon-high",
+        "plan_reviewer": "gemini-4-carbon-high",
+        "plan_reconciler": "gemini-4-hydrogen-high",
+        "implementation_worker": "gemini-4-neon-high",
+        "implementation_reviewer": "gemini-4-carbon-high",
+        "verifier": "gemini-4-hydrogen-high",
+    }
+    assert all(binding.reasoning is None for binding in built.roles.values())
 
 
 def test_one_vendor_refuses_a_role_on_another_vendor_and_names_it():
@@ -64,7 +78,7 @@ def test_one_vendor_keeps_a_same_vendor_setting():
 def test_custom_accepts_an_antigravity_role_beside_deepseek():
     config = project(
         {
-            "planner": {"adapter": "antigravity", "model": "gemini-3.8-flash-high"},
+            "planner": {"adapter": "antigravity", "model": "gemini-4-neon-high"},
             "implementation_worker": {"adapter": "deepseek"},
         }
     )

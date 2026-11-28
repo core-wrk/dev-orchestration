@@ -172,13 +172,17 @@ VENDOR_ROLES: dict[Vendor, dict[str, RoleConfig]] = {
     Vendor.CODEX: _one_vendor(
         "codex", {r: "sol" if r in _PLAN_AND_REVIEW else "luna" for r in DEFAULT_ROLES}, "high"
     ),
-    # Effort is part of the model name; on low effort Flash approved code it had just
-    # found a bug in, so only the classifier runs low.
+    # Effort is part of the model name; only the classifier runs low effort.
     Vendor.ANTIGRAVITY: _one_vendor(
         "antigravity",
         {
-            r: "gemini-3.8-flash-low" if r == "classifier" else "gemini-3.8-flash-high"
-            for r in DEFAULT_ROLES
+            "classifier": "gemini-4-hydrogen-low",
+            "planner": "gemini-4-neon-high",
+            "plan_reviewer": "gemini-4-carbon-high",
+            "plan_reconciler": "gemini-4-hydrogen-high",
+            "implementation_worker": "gemini-4-neon-high",
+            "implementation_reviewer": "gemini-4-carbon-high",
+            "verifier": "gemini-4-hydrogen-high",
         },
         None,
     ),
