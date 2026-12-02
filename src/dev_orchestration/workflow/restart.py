@@ -8,6 +8,7 @@ from pathlib import Path
 from dev_orchestration.adapters.registry import RoleRegistry
 from dev_orchestration.artifacts.store import CheckpointError, RunStore
 from dev_orchestration.config.models import ProjectConfig
+from dev_orchestration.context.assembler import ContextContractError
 from dev_orchestration.domain.enums import Outcome, RunState
 from dev_orchestration.domain.findings import Classification, ReviewResult
 from dev_orchestration.git.repo import GitCommandError, GitRepo
@@ -24,6 +25,7 @@ from dev_orchestration.workflow.checkpoints import (
     record_stage,
     validation_files_default_omission,
 )
+from dev_orchestration.workflow.contract import CONTRACT_ARTIFACT, check_bindings
 from dev_orchestration.workflow.dependencies import dependency_sources
 from dev_orchestration.workflow.engine import Engine
 from dev_orchestration.workflow.recovery import (
@@ -590,6 +592,13 @@ def restart_run(
         switch_vendor=switching,
     )
     original = source.read_manifest()
+    # A restarted run starts at a later stage, so it never reaches the contract preflight
+    # that a fresh run performs. Refuse here, before a worktree or a worker exists, when a
+    # criterion rests on a validation gate this run cannot collect.
+    try:
+        check_bindings(original.acceptance_criteria, project_config.validation, original.tier)
+    except ContextContractError as exc:
+        raise ResumeRefused(str(exc)) from exc
     validation_command_changes = (
         _validation_command_changes(original.config_layers[0], project_config)
         if original.config_layers
@@ -806,6 +815,13 @@ def restart_run(
         if original.seed_patch_artifact:
             copy_artifact(original.seed_patch_artifact)
             copy_artifact("execution/seed-patch-receipt.json")
+        # The child rechecks the same plan against the same criteria, so it carries the
+        # acceptance contract. Without it a bound criterion reaches the verifier with no
+        # gate result, and nothing checks the binding on this path.
+        acceptance_contract = None
+        if (source.root / CONTRACT_ARTIFACT).is_file():
+            acceptance_contract = copy_artifact(CONTRACT_ARTIFACT)
+            store.update_manifest(acceptance_contract_artifact=acceptance_contract)
         for history_path in (source.root / "review").glob("*.json"):
             if history_path.is_file():
                 relative = history_path.relative_to(source.root).as_posix()
@@ -857,6 +873,8 @@ def restart_run(
             "context.json",
             contract,
         ]
+        if acceptance_contract is not None:
+            artifacts.append(acceptance_contract)
         if contract.endswith("approved-plan.md"):
             artifacts.append("planning/plan-v1.md")
         if original.external_plan_artifact:

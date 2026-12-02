@@ -116,6 +116,11 @@ def describe_status(
             lines.append(
                 f"Prior failures: prompt history excluded by policy; source: {manifest.retry_of}"
             )
+        for event in events:
+            if event.get("event") != "criteria_commands_refused":
+                continue
+            for note in event.get("notes") or []:
+                lines.append(f"Notice: quoted criterion command not run: {note}")
         repeated = [
             event for event in events if event.get("event") == "validation_failure_repeated"
         ]

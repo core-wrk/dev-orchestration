@@ -45,6 +45,7 @@ from dev_orchestration.workflow.contract import (
     CONTRACT_ARTIFACT,
     PRECHECK_NAME,
     NoSafeRepairScope,
+    check_binding_evidence,
     edited_paths,
     file_digests,
     is_test_path,
@@ -129,9 +130,11 @@ from dev_orchestration.workflow.validation import (
     ValidationEnvironmentError,
     ValidationOutcome,
     all_passed,
+    check_validation_readiness,
     run_validations,
     validation_environment,
     validation_file_hashes,
+    validation_tmpdir,
 )
 
 
@@ -176,11 +179,14 @@ def _criteria_command_evidence(
     """Run commands quoted in the criteria, refusing any that change the worktree."""
     cleanup_ephemeral_paths(worktree_repo.root)
     before = capture_snapshot(worktree_repo, base_commit)
-    with validation_environment(
-        repo.root,
-        worktree_repo.root,
-        tuple(project_config.validation_links),
-        tuple(project_config.required_validation_links),
+    with (
+        validation_environment(
+            repo.root,
+            worktree_repo.root,
+            tuple(project_config.validation_links),
+            tuple(project_config.required_validation_links),
+        ),
+        validation_tmpdir(),
     ):
         evidence = criteria_command_evidence(
             criteria, project_config.validation, worktree_repo.root
@@ -926,14 +932,18 @@ def _run_worktree_stage(
 
     ``links`` (base checkout, relative paths) exposes the validation links, such as ``.venv``,
     for the length of the stage, so a worker can run the validation commands it is asked to
-    self-check with. They are removed before the fence and ignored-write checks.
+    self-check with. They are removed before the fence and ignored-write checks. The stage
+    also sees a scratch directory outside the worktree, for a self-check that must build.
     """
     ignored_before = worktree_repo.ignored_paths()
     try:
         if links is None:
             result = action()
         else:
-            with validation_environment(links[0], worktree_repo.root, links[1]):
+            with (
+                validation_environment(links[0], worktree_repo.root, links[1]),
+                validation_tmpdir(),
+            ):
                 result = action()
         enforce_fence(worktree_repo, base_commit, fence)
         enforce_ignored_writes(worktree_repo, ignored_before, fence)
@@ -979,8 +989,15 @@ def _run_validation_stage(
                     raise ValidationEnvironmentError(
                         "declared validation files changed during the run; restart from validation"
                     )
-            with validation_environment(
-                validation_root, worktree_repo.root, link_paths, required_paths, validation_files
+            with (
+                validation_environment(
+                    validation_root,
+                    worktree_repo.root,
+                    link_paths,
+                    required_paths,
+                    validation_files,
+                ),
+                validation_tmpdir(),
             ):
                 result = action()
             enforce_fence(worktree_repo, base_commit, fence)
@@ -1107,6 +1124,7 @@ def execute_run(
             )
 
         def validate() -> list[ValidationOutcome]:
+            check_validation_readiness(project_config, effective_tier, worktree, repo.root)
             outcomes = _run_validation_stage(
                 worktree_repo,
                 base_commit,
@@ -1708,6 +1726,7 @@ def execute_run(
                 [approval_artifact, SEED_PATCH_ARTIFACT, SEED_PATCH_RECEIPT],
             )
 
+        check_validation_readiness(project_config, effective_tier, worktree, repo.root)
         engine.transition(RunState.EXECUTING)
         if continue_patch is not None:
             try:
@@ -1958,13 +1977,17 @@ def execute_run(
                 command_evidence = _criteria_command_evidence(
                     repo, worktree_repo, base_commit, project_config, acceptance_criteria
                 )
+                evidence = _evidence(outcomes) + command_evidence
+                binding_evidence = check_binding_evidence(contract, outcomes)
+                if binding_evidence:
+                    evidence += f"\n\n{binding_evidence}"
                 verification = verify(
                     registry,
                     request_text,
                     approved,
                     acceptance_criteria,
                     diff,
-                    _evidence(outcomes) + command_evidence,
+                    evidence,
                     review_findings,
                     store,
                     worktree,

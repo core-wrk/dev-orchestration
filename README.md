@@ -139,6 +139,40 @@ validation gates. Gate names, tiers, timeouts, input files, scope, roles,
 approval settings, and protected policy must remain unchanged. The linked run
 records the old and new commands and produces fresh validation results.
 
+## Validation readiness
+
+Dev-orch checks the isolated worktree before it pays for a worker, and again before
+each validation run. A required dependency directory (`required_validation_links`)
+that is missing, or a program a gate names by path (`.venv/bin/python`,
+`node_modules/.bin/vitest`) that is not there, stops the run as an environment
+failure instead of after a repair round. A gate the shell could not start, because a
+program it needs is not installed, is recorded as an environment failure too and
+spends no repair rounds. That counts only when the shell itself says so: status 127
+and the shell's own `sh: name: command not found` message naming the program. A gate
+that runs and fails the change, an assertion or an import it cannot resolve, still
+takes the normal repair path, however its output reads.
+
+An acceptance criterion can bind itself to a registered gate by naming it:
+`the linter passes [check:lint]`. The gate must be registered in `.ai/project.yaml`
+and required for the run's tier, otherwise the run stops before the worker. Final
+verification then receives that gate's command, exit code, and output from the
+current worktree. Quoted commands in criteria that the evidence rules refuse are
+reported as a run notice so an older plan can be corrected.
+
+Validation commands, the quoted criterion commands dev-orch is allowed to run, and
+the worker's own self-checks all see `DEV_ORCH_VALIDATION_TMPDIR`: a unique empty
+directory outside the worktree, created for the step and removed afterwards whether
+it succeeded, failed, or timed out. Point a build directory or a tool cache at it
+instead of the worktree:
+
+```text
+$DEV_ORCH_VALIDATION_TMPDIR/build
+$DEV_ORCH_VALIDATION_TMPDIR/.cache
+```
+
+Writes inside the worktree still have to pass the scope fence; the scratch
+directory is the supported place for output that is not part of the change.
+
 ## Dependency discovery
 
 Repositories can opt in with `context.dependency_discovery: true` in

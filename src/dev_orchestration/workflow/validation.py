@@ -2,10 +2,13 @@
 
 import hashlib
 import os
+import re
+import shlex
 import shutil
 import stat
 import subprocess
-from collections.abc import Iterator
+import tempfile
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from time import sleep
@@ -13,11 +16,29 @@ from time import sleep
 from pydantic import BaseModel
 
 from dev_orchestration.adapters.usage import RETRY_BACKOFF, TRANSIENT_LAUNCH_ERRNOS
-from dev_orchestration.config.models import ValidationCommand
+from dev_orchestration.config.models import ProjectConfig, ValidationCommand
 from dev_orchestration.domain.enums import Tier
 from dev_orchestration.git.repo import GitCommandError, GitRepo
 
 TAIL_CHARS = 4000
+
+# The scratch directory offered to validation commands, the commands quoted in acceptance
+# criteria, and the worker's own self-checks, so a build or cache that insists on writing
+# has somewhere to go that is not the worktree.
+VALIDATION_TMPDIR_ENV = "DEV_ORCH_VALIDATION_TMPDIR"
+
+# The shell's own message when it cannot find a program to run, naming that program: bash
+# writes "sh: name: command not found", dash writes "sh: 1: name: not found". Both halves
+# matter. The message has to be the shell's own, on its own line and naming the program,
+# so a gate printing the bare phrase or a line that merely reads like this is not matched;
+# and it has to come with status 127, the shell's status for a program it could not find,
+# so a gate that started and then failed — a failing assertion, a module it could not
+# resolve — keeps the ordinary repair path. A package runner reaches this too, through the
+# shell it spawns, which is why the named program need not be a token of the gate command.
+_MISSING_PROGRAM = re.compile(
+    r"^\S*sh: (?:(?:line )?\d+: )?(?P<program>[^\s:]+): (?:command )?not found\s*$",
+    re.MULTILINE,
+)
 
 
 def _unlink_worktree_entry(
@@ -52,6 +73,28 @@ def _unlink_worktree_entry(
 
 class ValidationEnvironmentError(RuntimeError):
     """A required validation dependency is unavailable in the worktree."""
+
+
+@contextmanager
+def validation_tmpdir() -> Iterator[Path]:
+    """A unique scratch directory, outside the worktree, for build and cache output.
+
+    Its path is published as ``DEV_ORCH_VALIDATION_TMPDIR`` for the duration, so the
+    commands dev-orch runs and the worker's own self-checks can send a build directory
+    or a tool cache somewhere that is not the worktree. The directory is removed on
+    success, failure, and timeout alike, and any previous value is restored.
+    """
+    path = Path(tempfile.mkdtemp(prefix="dev-orch-validation-"))
+    previous = os.environ.get(VALIDATION_TMPDIR_ENV)
+    os.environ[VALIDATION_TMPDIR_ENV] = str(path)
+    try:
+        yield path
+    finally:
+        if previous is None:
+            os.environ.pop(VALIDATION_TMPDIR_ENV, None)
+        else:
+            os.environ[VALIDATION_TMPDIR_ENV] = previous
+        shutil.rmtree(path, ignore_errors=True)
 
 
 @contextmanager
@@ -161,6 +204,56 @@ def validation_environment(
             os.close(root_fd)
 
 
+def invoked_executables(commands: Iterable[ValidationCommand]) -> list[str]:
+    """Worktree-relative programs a command names by path, such as ``.venv/bin/python``.
+
+    Only a program named by a path can be checked without running anything. A bare
+    name (``npm``, ``pytest``) is resolved on ``PATH`` and stays the shell's business.
+    """
+    found: set[str] = set()
+    for spec in commands:
+        for part in re.split(r"\s*&&\s*", spec.command):
+            try:
+                tokens = shlex.split(part)
+            except ValueError:
+                continue
+            if tokens and "/" in tokens[0] and not tokens[0].startswith("/"):
+                found.add(tokens[0])
+    return sorted(found)
+
+
+def check_validation_readiness(
+    project_config: ProjectConfig,
+    tier: Tier,
+    worktree_root: Path,
+    base_root: Path | None,
+) -> None:
+    """Fail before any work when this tier's gates cannot run in the worktree.
+
+    Reuses the validation environment, so a required link that is missing stops the run
+    with the same message the validation stage would have given, and adds the programs
+    this tier's commands name by path. Nothing is executed here; the point is to learn
+    this before a worker is paid for.
+    """
+    commands = [spec for spec in project_config.validation.values() if tier in spec.required_for]
+    with validation_environment(
+        base_root,
+        worktree_root,
+        tuple(project_config.validation_links),
+        tuple(project_config.required_validation_links),
+    ):
+        missing = [
+            path
+            for path in invoked_executables(commands)
+            if not os.access(worktree_root / path, os.X_OK)
+        ]
+    if missing:
+        raise ValidationEnvironmentError(
+            "validation commands invoke programs that are missing from the worktree: "
+            + ", ".join(missing)
+        )
+
+
 def validation_file_hashes(repo: GitRepo, paths: list[str]) -> dict[str, str]:
     """Validate configured ignored inputs and return their content hashes."""
     if not paths:
@@ -245,6 +338,25 @@ class ValidationOutcome(BaseModel):
     stderr_tail: str
 
 
+def _missing_program_diagnostic(outcome: ValidationOutcome) -> str | None:
+    """The shell's report that a program a gate needs is absent, or None.
+
+    A gate whose program is not installed has not judged the change, so repairing it is
+    wasted work: the run stops as an environment failure instead. Two things have to hold
+    together: the shell exited 127, and its own message names the program it could not
+    find. A gate that started and failed — an assertion, an import it could not resolve,
+    or output that merely reads like the shell's message — has judged the change and keeps
+    the ordinary repair path.
+    """
+    if outcome.passed or outcome.exit_code != 127:
+        return None
+    for stream in (outcome.stderr_tail, outcome.stdout_tail):
+        match = _MISSING_PROGRAM.search(stream)
+        if match is not None:
+            return match.group(0).strip()
+    return None
+
+
 def run_validations(
     commands: dict[str, ValidationCommand], tier: Tier, cwd: Path
 ) -> list[ValidationOutcome]:
@@ -270,16 +382,20 @@ def run_validations(
                 f"validation command {name!r} could not be started: {exc}"
             ) from exc
         else:
-            outcomes.append(
-                ValidationOutcome(
-                    name=name,
-                    command=spec.command,
-                    exit_code=proc.returncode,
-                    passed=proc.returncode == 0,
-                    stdout_tail=proc.stdout[-TAIL_CHARS:],
-                    stderr_tail=proc.stderr[-TAIL_CHARS:],
-                )
+            outcome = ValidationOutcome(
+                name=name,
+                command=spec.command,
+                exit_code=proc.returncode,
+                passed=proc.returncode == 0,
+                stdout_tail=proc.stdout[-TAIL_CHARS:],
+                stderr_tail=proc.stderr[-TAIL_CHARS:],
             )
+            diagnostic = _missing_program_diagnostic(outcome)
+            if diagnostic is not None:
+                raise ValidationEnvironmentError(
+                    f"validation gate {name!r} needs a program that is not available: {diagnostic}"
+                )
+            outcomes.append(outcome)
     return outcomes
 
 

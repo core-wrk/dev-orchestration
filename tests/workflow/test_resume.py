@@ -2104,6 +2104,12 @@ def test_resumed_run_missing_required_dependency_fails_before_verifier(tmp_path,
     config_data["validation_links"] = [".venv", "node_modules"]
     config_data["required_validation_links"] = ["node_modules"]
     config = ProjectConfig.model_validate(config_data)
+    # A fresh run whose required link is missing now stops before its worker, so the
+    # dependency is present for the first run and removed before the resume. It is
+    # ignored to keep the base checkout clean, which the run requires.
+    (git.root / "node_modules").mkdir()
+    (git.root / ".gitignore").write_text(".ai/runs/\nnode_modules\n")
+    subprocess.run(["git", "-C", str(git.root), "commit", "-qam", "ignore deps"], check=True)
     actual_record_stage = runner_module.record_stage
 
     def crash_after_validation_checkpoint(*args, **kwargs):
@@ -2131,6 +2137,7 @@ def test_resumed_run_missing_required_dependency_fails_before_verifier(tmp_path,
     assert len(run_dirs) == 1
     run_id = run_dirs[0].name
     monkeypatch.setattr(runner_module, "record_stage", actual_record_stage)
+    (git.root / "node_modules").rmdir()
 
     resumed_adapter = Scripted()
     resumed = resume_run(git, config, registry(resumed_adapter), run_id)

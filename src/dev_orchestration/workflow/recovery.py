@@ -45,6 +45,7 @@ from dev_orchestration.workflow.checkpoints import (
 from dev_orchestration.workflow.contract import (
     CONTRACT_ARTIFACT,
     NoSafeRepairScope,
+    check_binding_evidence,
     edited_paths,
     file_digests,
     is_test_path,
@@ -131,6 +132,7 @@ from dev_orchestration.workflow.validation import (
     ValidationEnvironmentError,
     ValidationOutcome,
     all_passed,
+    check_validation_readiness,
     run_validations,
     validation_environment,
     validation_file_hashes,
@@ -781,6 +783,12 @@ def resume_run(
 
             worker_links = (repo.root, tuple(project_config.validation_links))
 
+            def check_environment() -> None:
+                """Stop before work or validation when this tier's gates cannot run here."""
+                check_validation_readiness(
+                    project_config, store.read_manifest().tier, worktree, repo.root
+                )
+
             def guarded_repair(scope, call):
                 """Run a repair worker; revert and retry once if it edits beyond its files."""
                 return guard_repair(
@@ -1172,6 +1180,7 @@ def resume_run(
                         checkpoint("validation", [CONTINUED_CHANGE_ARTIFACT])
                     else:
                         before_worker = _deliverable_patch(worktree_repo, base)
+                        check_environment()
                         _run_worktree_stage(
                             worktree_repo,
                             base,
@@ -1206,6 +1215,7 @@ def resume_run(
                     stage = "validation"
                 elif stage == "validation":
                     store.update_manifest(status=RunState.VALIDATING)
+                    check_environment()
                     outcomes = _run_validation_stage(
                         worktree_repo,
                         base,
@@ -1473,13 +1483,19 @@ def resume_run(
                     command_evidence = _criteria_command_evidence(
                         repo, worktree_repo, base, project_config, criteria
                     )
+                    evidence = _evidence(outcomes) + command_evidence
+                    binding_evidence = check_binding_evidence(
+                        load_contract(store, _approved(store)), outcomes
+                    )
+                    if binding_evidence:
+                        evidence += f"\n\n{binding_evidence}"
                     verification = verify(
                         registry,
                         request_text,
                         _approved(store),
                         criteria,
                         worktree_repo.change_diff(base),
-                        _evidence(outcomes) + command_evidence,
+                        evidence,
                         findings,
                         store,
                         worktree,

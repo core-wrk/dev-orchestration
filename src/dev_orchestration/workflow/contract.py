@@ -11,27 +11,58 @@ import re
 from pathlib import Path
 
 from dev_orchestration.artifacts.store import RunStore
-from dev_orchestration.config.models import ProjectConfig
+from dev_orchestration.config.models import ProjectConfig, ValidationCommand
 from dev_orchestration.context.assembler import Category, ContextContractError
 from dev_orchestration.context.packet import ContextRef
 from dev_orchestration.domain.enums import Outcome, Tier
 from dev_orchestration.domain.findings import Finding, ReviewResult, Severity, Verification
 from dev_orchestration.domain.run import MAX_REMEDIATION_CYCLES
 from dev_orchestration.scope import ScopeFence
+from dev_orchestration.workflow.criteria_commands import plan_criteria_commands
 from dev_orchestration.workflow.validation import ValidationOutcome
 
 CONTRACT_ARTIFACT = "planning/acceptance-contract.json"
 PRECHECK_NAME = "acceptance-precheck"
+
+# A criterion may bind itself to a registered validation gate by naming it.
+_CHECK_BINDING = re.compile(r"\[check:([^\]\s]+)\]")
 
 
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def check_bindings(
+    criteria: list[str], validation: dict[str, ValidationCommand], tier: Tier
+) -> list[dict]:
+    """The gate each criterion binds to, or a refusal to start.
+
+    A criterion that names a gate with ``[check:NAME]`` rests on that gate's captured
+    result. The gate must be registered and must run for this run's tier, so a plan can
+    never ask the verifier to read evidence the run will not collect.
+    """
+    bindings: list[dict] = []
+    for criterion in criteria:
+        for name in _CHECK_BINDING.findall(criterion):
+            spec = validation.get(name)
+            if spec is None:
+                raise ContextContractError(
+                    f"acceptance criterion names an unregistered validation gate {name!r}: "
+                    f"{criterion!r}"
+                )
+            if tier not in spec.required_for:
+                raise ContextContractError(
+                    f"acceptance criterion names validation gate {name!r}, which does not run "
+                    f"for the {tier} tier: {criterion!r}"
+                )
+            bindings.append({"check": name, "criterion": criterion})
+    return bindings
+
+
 def build_contract(
     approved: str, project_config: ProjectConfig, tier: Tier, criteria: list[str]
 ) -> dict:
-    return {
+    contract = {
         "version": 1,
         "plan_sha256": _digest(approved),
         "validation": [
@@ -45,6 +76,10 @@ def build_contract(
             "exclude": list(project_config.scope.exclude),
         },
     }
+    bindings = check_bindings(criteria, project_config.validation, tier)
+    if bindings:
+        contract["check_bindings"] = bindings
+    return contract
 
 
 def save_contract(
@@ -54,15 +89,50 @@ def save_contract(
     tier: Tier,
     criteria: list[str],
 ) -> str:
-    """Save the contract next to the plan it belongs to; a repeat save is a no-op."""
+    """Save the contract next to the plan it belongs to; a repeat save is a no-op.
+
+    Writing it is also the preflight: a criterion binding a gate that cannot run stops
+    the run here, before a worker is called, and quoted commands the evidence rules
+    refuse are recorded as diagnostics for the operator.
+    """
     if not (store.root / CONTRACT_ARTIFACT).is_file():
         store.write_json_artifact(
             CONTRACT_ARTIFACT,
             build_contract(approved, project_config, tier, criteria),
             immutable=True,
         )
+        _, refused = plan_criteria_commands(criteria, project_config.validation)
+        if refused:
+            store.append_event({"event": "criteria_commands_refused", "notes": refused})
     store.update_manifest(acceptance_contract_artifact=CONTRACT_ARTIFACT)
     return CONTRACT_ARTIFACT
+
+
+def check_binding_evidence(contract: dict | None, outcomes: list[ValidationOutcome]) -> str:
+    """The captured result of each gate a criterion binds to, for final verification.
+
+    The verifier is given the gate's command, exit code, and output from this worktree,
+    so a bound criterion can be judged on the run's own evidence rather than a summary.
+    """
+    bindings = (contract or {}).get("check_bindings") or []
+    if not bindings:
+        return ""
+    by_name = {outcome.name: outcome for outcome in outcomes}
+    lines = ["Validation gates bound by acceptance criteria:"]
+    for binding in bindings:
+        name = binding["check"]
+        outcome = by_name.get(name)
+        if outcome is None:
+            lines.append(f"[check:{name}] for {binding['criterion']!r}: no result was captured")
+            continue
+        verdict = "PASS" if outcome.passed else "FAIL"
+        lines.append(
+            f"[check:{name}] for {binding['criterion']!r}: `{outcome.command}` "
+            f"exit {outcome.exit_code} ({verdict})\n"
+            f"stdout: {outcome.stdout_tail}\n"
+            f"stderr: {outcome.stderr_tail}"
+        )
+    return "\n".join(lines)
 
 
 def load_contract(store: RunStore, approved: str) -> dict | None:

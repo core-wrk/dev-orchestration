@@ -1977,6 +1977,43 @@ def test_remediation_restart_stops_after_ineffective_validation_repair(tmp_path,
     assert adapter.seen == ["implementation_worker"]
 
 
+def test_restart_stops_before_validation_when_a_gate_program_is_missing(tmp_path, monkeypatch):
+    root, source_id, adapter = _failed_verification_source(
+        tmp_path, monkeypatch, validation_command="true"
+    )
+    config_path = root / ".ai" / "project.yaml"
+    config_path.write_text(
+        config_path.read_text().replace('command: "true"', 'command: ".venv/bin/tool"')
+    )
+    subprocess.run(["git", "-C", str(root), "add", ".ai/project.yaml"], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "commit", "-qm", "point the gate at a missing tool"], check=True
+    )
+    _restart_cli(monkeypatch, tmp_path, adapter)
+    monkeypatch.chdir(root)
+    adapter.seen.clear()
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "restart",
+            "--path",
+            "subscription",
+            source_id,
+            "--from",
+            "validation",
+            "--reason",
+            "rerun the gate",
+        ],
+    )
+
+    assert result.exit_code == 1
+    child = _latest_manifest(root)
+    assert child.status is RunState.FAILED
+    assert child.terminal_cause == "environment"
+    assert adapter.seen == []
+
+
 def test_interrupted_remediation_validation_repair_resumes_reserved_attempt(tmp_path, monkeypatch):
     root, source_id, adapter = _failed_verification_source(tmp_path, monkeypatch)
     _fail_restart_validation(monkeypatch, passes_after_repair=True)
