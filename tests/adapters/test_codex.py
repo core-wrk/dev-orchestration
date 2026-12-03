@@ -255,12 +255,14 @@ def test_run_turns_a_timeout_into_a_named_stage_error(monkeypatch):
 
 def test_reliability_classifier_timeout_kills_child_after_leader_exit(tmp_path):
     child_pid_file = tmp_path / "child.pid"
+    heartbeat_file = tmp_path / "child.heartbeat"
     executable = tmp_path / "codex"
     child_code = (
         "import os, signal, time; "
         "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
         f"open({str(child_pid_file)!r}, 'w').write(str(os.getpid())); "
-        "time.sleep(30)"
+        f"heartbeat = open({str(heartbeat_file)!r}, 'a'); "
+        "exec(\"while True:\\n heartbeat.write('x'); heartbeat.flush(); time.sleep(0.02)\")"
     )
     executable.write_text(
         "#!" + sys.executable + "\n"
@@ -278,20 +280,23 @@ def test_reliability_classifier_timeout_kills_child_after_leader_exit(tmp_path):
         )
 
     child_pid = int(child_pid_file.read_text())
+    assert heartbeat_file.stat().st_size > 0
     deadline = time.monotonic() + 5
+    previous_size = heartbeat_file.stat().st_size
+    stopped_at = None
     while time.monotonic() < deadline:
         try:
             os.kill(child_pid, 0)
         except ProcessLookupError:
             break
-        state = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(child_pid)],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        if state.startswith("Z"):
-            break
+        current_size = heartbeat_file.stat().st_size
+        if current_size == previous_size:
+            stopped_at = stopped_at or time.monotonic()
+            if time.monotonic() - stopped_at >= 0.3:
+                break
+        else:
+            previous_size = current_size
+            stopped_at = None
         time.sleep(0.05)
     else:
         pytest.fail("timed-out classifier child remained alive")

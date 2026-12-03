@@ -12,6 +12,8 @@ from dev_orchestration.adapters.registry import RoleRegistry
 from dev_orchestration.artifacts.store import RunStore
 from dev_orchestration.config.models import RoleConfig
 from dev_orchestration.domain.enums import RunState
+from dev_orchestration.workflow import recovery as recovery_module
+from dev_orchestration.workflow import restart as restart_module
 from dev_orchestration.workflow.recovery import ResumeRefused, resume_run
 from dev_orchestration.workflow.scheduler import SchedulerQueue
 from tests.test_cli_run import (
@@ -113,17 +115,21 @@ def test_switch_never_changes_the_path(tmp_path):
 
 def test_plain_resume_after_a_switch_whose_first_stage_failed(tmp_path):
     git, run_id = paused_on_codex(tmp_path)
+    queue = SchedulerQueue(tmp_path / "queue.json")
     first = resume_run(
         git,
         CONFIG,
         on_vendor(Scripted(timeout_worker=True), "claude", "n"),
         run_id,
         switch_vendor=True,
+        scheduler_queue=queue,
     )
     assert first.final_state is RunState.PAUSED_INTERRUPTED
 
     adapter = Scripted()
-    second = resume_run(git, CONFIG, on_vendor(adapter, "claude", "n"), run_id)
+    second = resume_run(
+        git, CONFIG, on_vendor(adapter, "claude", "n"), run_id, scheduler_queue=queue
+    )
 
     assert second.final_state is RunState.COMPLETE_LOCAL
     assert adapter.seen == ["implementation_worker", "implementation_reviewer", "verifier"]
@@ -132,6 +138,9 @@ def test_plain_resume_after_a_switch_whose_first_stage_failed(tmp_path):
 
 def test_restart_switch_gives_the_new_run_the_new_vendor(tmp_path, monkeypatch):
     root, source_id, adapter = _failed_verification_source(tmp_path, monkeypatch)
+    queue = SchedulerQueue(tmp_path / "queue.json")
+    monkeypatch.setattr(restart_module, "SchedulerQueue", lambda: queue)
+    monkeypatch.setattr(recovery_module, "SchedulerQueue", lambda: queue)
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.setattr(
         cli_module, "default_registry", lambda *a, **k: on_vendor(adapter, "claude", "n")

@@ -158,6 +158,11 @@ def contract_context(contract: dict) -> ContextRef:
 
 
 _NAMED_FILE = re.compile(r"(?<![\w/.:\-])[\w.\-]+(?:/[\w.\-]+)+\.\w+")
+_ABSENT_FILE_TEST = re.compile(
+    r"\btest\s+!\s+-e\s+(?P<quote>['\"`]?)(?P<path>[\w./-]+\.\w+)(?P=quote)"
+    r"(?=$|[\s`.,;:])"
+    r"(?!\s*(?:&&|\|\||;|\||&))"
+)
 _REMOVAL = re.compile(r"\b(remov|delet|no longer|absent|not exist|gone)", re.IGNORECASE)
 
 
@@ -166,7 +171,12 @@ def _named_files(checklist: list[str]) -> list[str]:
     for item in checklist:
         if _REMOVAL.search(item):
             continue
-        found.extend(_NAMED_FILE.findall(item))
+        absent_paths = [match.span("path") for match in _ABSENT_FILE_TEST.finditer(item)]
+        found.extend(
+            match.group()
+            for match in _NAMED_FILE.finditer(item)
+            if not any(start <= match.start() and match.end() <= end for start, end in absent_paths)
+        )
     return sorted(set(found))
 
 

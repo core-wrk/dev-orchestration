@@ -13,6 +13,7 @@ from dev_orchestration.config.models import ProjectConfig
 from dev_orchestration.domain.enums import RunState
 from dev_orchestration.roles.loader import load_role_prompt
 from dev_orchestration.workflow import runner as runner_module
+from dev_orchestration.workflow.contract import precheck
 from dev_orchestration.workflow.recovery import ResumeRefused, resume_run
 from dev_orchestration.workflow.reporting import read_events
 from dev_orchestration.workflow.scope_check import ScopeViolation
@@ -30,6 +31,35 @@ from tests.workflow.test_runner import (
 )
 
 CONTRACT = "planning/acceptance-contract.json"
+
+
+@pytest.mark.parametrize(
+    "criterion",
+    [
+        "test ! -e src/connector-job-execution.test.ts passes",
+        "`test ! -e src/connector-job-execution.test.ts` passes",
+    ],
+)
+def test_checklist_precheck_accepts_a_file_asserted_absent(criterion, tmp_path):
+    contract = {
+        "file_scope": {"include": ["src/"], "exclude": []},
+        "checklist": [criterion],
+    }
+
+    assert precheck(contract, ["src/app.py"], tmp_path) == []
+
+
+def test_checklist_precheck_still_requires_other_files_in_absence_criterion(tmp_path):
+    contract = {
+        "file_scope": {"include": ["src/"], "exclude": []},
+        "checklist": [
+            "`test ! -e src/connector-job-execution.test.ts` passes and src/required.test.ts exists"
+        ],
+    }
+
+    assert precheck(contract, ["src/app.py"], tmp_path) == [
+        "checklist names files that do not exist: ['src/required.test.ts']"
+    ]
 
 
 def _sha(path):

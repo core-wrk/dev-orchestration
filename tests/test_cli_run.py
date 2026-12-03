@@ -1,4 +1,5 @@
 import hashlib
+import json
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -989,6 +990,7 @@ def _failed_verification_source(
     monkeypatch,
     *,
     seed_patch=None,
+    criteria=None,
     validation_command=None,
     validation_file=None,
     dependency_discovery=False,
@@ -1059,7 +1061,7 @@ def _failed_verification_source(
         registry(adapter, dependency_discovery=dependency_discovery),
         "add a flag",
         tmp_path / "worktrees",
-        ["flag exists"],
+        criteria or ["flag exists"],
         goal_id="test-restart-goal",
         seed_patch=seed_patch,
     )
@@ -1124,6 +1126,42 @@ def test_restart_cause_other_rechecks_saved_code_without_replanning(tmp_path, mo
         RunStore(root, source_id).root / "execution/final-change.patch"
     ).read_bytes() == archived_patch
     assert RunStore(root, source_id).read_manifest().status is RunState.FAILED
+
+
+def test_restart_patch_accepts_a_checklist_file_asserted_absent(tmp_path, monkeypatch):
+    criteria = ["`test ! -e src/connector-job-execution.test.ts` passes"]
+    root, source_id, adapter = _failed_verification_source(tmp_path, monkeypatch, criteria=criteria)
+    patch_file = tmp_path / "replacement.patch"
+    patch_file.write_bytes(
+        (RunStore(root, source_id).root / "execution/final-change.patch").read_bytes()
+    )
+    _restart_cli(monkeypatch, tmp_path, adapter)
+    monkeypatch.chdir(root)
+    adapter.seen.clear()
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "restart",
+            "--path",
+            "subscription",
+            source_id,
+            "--patch",
+            str(patch_file),
+            "--reason",
+            "recheck the replacement patch",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    child = _latest_manifest(root)
+    assert child.status is RunState.COMPLETE_LOCAL
+    assert child.validation_repairs_reserved == 0
+    assert adapter.seen == ["implementation_reviewer", "verifier"]
+    contract = json.loads(
+        (RunStore(root, child.run_id).root / "planning/acceptance-contract.json").read_text()
+    )
+    assert contract["checklist"] == criteria
 
 
 def test_restart_rebases_patch_after_unrelated_docs_commit_and_records_bases(tmp_path, monkeypatch):
