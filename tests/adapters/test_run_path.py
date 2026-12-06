@@ -89,13 +89,6 @@ def test_deepseek_without_the_key_stops_before_launch():
         default_registry(path="deepseek", environ={})
 
 
-def test_run_without_path_names_all_three():
-    result = CliRunner().invoke(cli.app, ["run", "x", "--goal", "g"])
-    assert result.exit_code != 0
-    for name in ("subscription", "deepseek", "custom"):
-        assert name in result.output
-
-
 def test_resume_on_another_path_is_refused_with_the_hint(tmp_path, monkeypatch):
     root = repo(tmp_path / "repo")
     git = GitRepo(root)
@@ -119,3 +112,31 @@ def test_resume_on_another_path_is_refused_with_the_hint(tmp_path, monkeypatch):
     assert result.exit_code == 1
     assert "started on a different --path" in result.output
     assert adapter.seen == []
+
+
+def test_path_option_defaults_to_deepseek():
+    assert cli.PATH_OPTION.default == "deepseek"
+
+
+def test_key_comes_from_keychain_when_unset(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "_keychain_secret", lambda service: "kc-key")
+    cli._ensure_openrouter_key("deepseek")
+    assert cli.os.environ["OPENROUTER_API_KEY"] == "kc-key"
+
+
+def test_environment_key_beats_keychain(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+    monkeypatch.setattr(cli, "_keychain_secret", lambda service: "kc-key")
+    cli._ensure_openrouter_key("deepseek")
+    assert cli.os.environ["OPENROUTER_API_KEY"] == "env-key"
+
+
+def test_subscription_path_never_reads_keychain(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    def boom(service):
+        raise AssertionError("keychain read on subscription path")
+
+    monkeypatch.setattr(cli, "_keychain_secret", boom)
+    cli._ensure_openrouter_key("subscription")

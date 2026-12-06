@@ -2,15 +2,17 @@
 ## Choosing a run path
 
 Every command that starts or continues model work (`run`, `resume`, `restart`,
-`retry`, `approve`) needs `--path`. Leaving it out is an error. Each start prints
-which provider does each role.
+`retry`, `approve`) takes `--path`, which defaults to `deepseek`. Each start prints
+which provider does each role. Resuming a run that started on another path needs
+that path named, for example `--path subscription`.
 
 - `--path subscription` runs Claude and Codex through your own plans, as before.
   It needs the `claude` and `codex` programs, signed in. It refuses any role
   assigned to DeepSeek.
 - `--path deepseek` runs all seven roles on hosted DeepSeek through OpenRouter,
-  using the `claude` program pointed at OpenRouter. It needs `OPENROUTER_API_KEY`
-  set, and stops before launching anything without it. It refuses any role
+  using the `claude` program pointed at OpenRouter. It needs `OPENROUTER_API_KEY`,
+  taken from the environment or, on macOS, from the login keychain item with
+  service `OPENROUTER_API_KEY`. It stops before launching anything without it. It refuses any role
   assigned elsewhere.
 - `--path custom` starts from the subscription roles and applies your own
   assignments from `~/.dev-orchestration/config.yaml` and `.ai/project.yaml`
@@ -27,14 +29,14 @@ which provider does each role.
   ```
 
 `adapter: deepseek` uses the OpenRouter model named by `deepseek_model` in
-`~/.dev-orchestration/config.yaml` (default `@preset/dorch-deepseek`). That
-preset, set up in the OpenRouter console, must limit routing to providers that
-do not train on your data and have zero data retention (ZDR). Any role on
-DeepSeek sends everything it is given (request, plan, code and context files)
-to those providers, so confirm the preset has both settings (provider
-preferences: data collection set to deny, ZDR only) before using either
-DeepSeek path on private code. dev-orch cannot verify the preset itself; it
-only names it.
+`~/.dev-orchestration/config.yaml` (default `@preset/dorch-deepseek`). Any role on
+DeepSeek sends everything it is given (request, plan, code and context files) to
+OpenRouter's providers. The default preset was checked in the OpenRouter console
+on 2026-12-06 and is set to: `zdr: true` (zero data retention), `data_collection:
+"deny"` (no training), `only` and `order` `deepinfra` then `parasail`, `quantizations`
+`fp8`, `allow_fallbacks: true`, `require_parameters: true`. It is approved for
+private code. dev-orch cannot verify the preset itself; it only names it, so
+re-check the console if you change the preset or point `deepseek_model` at another.
 
 A run keeps its path. Resuming, restarting or retrying it on a different path is
 refused. `status` and the scheduler read the path the run was started on. Only

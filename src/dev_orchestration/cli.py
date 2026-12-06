@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import os
 import shlex
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -217,9 +220,40 @@ def _global_config(path: Path | None = None) -> GlobalConfig:
 PATH_HELP = (
     "Where model work runs: subscription (Claude and Codex plans), deepseek (every role on "
     "hosted DeepSeek through OpenRouter), or custom (your per-role assignments, at least one "
-    "on DeepSeek). Required."
+    "on DeepSeek). Defaults to deepseek."
 )
-PATH_OPTION = typer.Option(..., "--path", help=PATH_HELP, case_sensitive=False)
+PATH_OPTION = typer.Option(RunPath.DEEPSEEK, "--path", help=PATH_HELP, case_sensitive=False)
+OPENROUTER_KEYCHAIN_SERVICE = "OPENROUTER_API_KEY"
+
+
+def _keychain_secret(service: str) -> str:
+    """Read a generic password from the macOS login keychain; empty when unavailable."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        done = subprocess.run(
+            ["security", "find-generic-password", "-s", service, "-w"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _ensure_openrouter_key(path: RunPath | str) -> None:
+    """For a path that uses DeepSeek, fill OPENROUTER_API_KEY from the keychain if unset.
+
+    The value goes only into this process's environment; it is never printed or written.
+    """
+    if RunPath(path) is RunPath.SUBSCRIPTION or os.environ.get("OPENROUTER_API_KEY", "").strip():
+        return
+    key = _keychain_secret(OPENROUTER_KEYCHAIN_SERVICE)
+    if key:
+        os.environ["OPENROUTER_API_KEY"] = key
+
+
 VENDOR_HELP = (
     "With --path subscription: mix (Claude and Codex, the default), or every role on one "
     "subscription (claude, codex, or antigravity) when another has run out."
@@ -242,6 +276,7 @@ def _registry(
         raise typer.BadParameter(
             f"--vendor {Vendor(vendor).value} needs --path subscription", param_hint="--vendor"
         )
+    _ensure_openrouter_key(path)
     registry = default_registry(config, global_config, path=path, vendor=vendor)
     typer.echo(f"--path {registry.path} --vendor {registry.vendor}", err=True)
     for role, binding in registry.roles.items():
