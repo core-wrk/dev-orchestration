@@ -455,6 +455,46 @@ class GitRepo:
         )
         return proc.returncode == 0
 
+    def commits_between(self, base: str, tip: str) -> int:
+        """Count the commits reachable from ``tip`` and not from ``base``."""
+        return int(self.run_git("rev-list", "--count", f"{base}..{tip}"))
+
+    def changed_paths_between(self, base: str, tip: str) -> list[str]:
+        """Return the paths whose content differs between two commits."""
+        output = self.run_git("diff", "--name-only", "-z", base, tip, strip=False)
+        return sorted({path for path in output.split("\0") if path})
+
+    def merge_conflict_paths(self, left: str, right: str) -> list[str] | None:
+        """Return the paths a merge of two commits would leave conflicted.
+
+        None means the merge is clean. An empty list is a conflict git could
+        not name file by file (directory-rename conflicts work that way), which
+        is *not* the same as a clean merge -- so the two cases stay distinct
+        rather than both arriving as an empty list.
+
+        ``merge-tree`` reports a conflicted merge as exit status 1 and a clean
+        one as 0, so this calls subprocess directly: run_git turns every
+        non-zero exit into an error before its output could be read. The first
+        output line is the merged tree's object id, and ``--no-messages`` keeps
+        git's "Auto-merging ..." narration out of the list of file names.
+        """
+        args = ("merge-tree", "--write-tree", "--name-only", "--no-messages", left, right)
+        guards.reject_disallowed_invocation(args)
+        proc = subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return None
+        if proc.returncode != 1:
+            raise GitCommandError(
+                f"git merge-tree failed ({proc.returncode}): {proc.stderr.strip()}"
+            )
+        return sorted({line for line in proc.stdout.splitlines()[1:] if line})
+
     def commit_snapshot(self, message: str, paths: list[str]) -> str:
         """Commit exactly the reviewed change set. Never empty, never wider."""
         paths = sorted({path.rstrip("/") for path in paths if path.rstrip("/")})

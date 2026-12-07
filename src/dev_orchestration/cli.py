@@ -45,7 +45,9 @@ from dev_orchestration.init_repo import (
     gsd_planning_warning,
     initialize_repo,
 )
+from dev_orchestration.review_branch import recorded_fence, render, review_run
 from dev_orchestration.roles.loader import MissingTemplateError
+from dev_orchestration.scope import ScopeFence
 from dev_orchestration.workflow.bootstrap import BootstrapIntegrityError
 from dev_orchestration.workflow.cloud import (
     CloudDelivery,
@@ -584,6 +586,34 @@ def status(run_id: str | None = typer.Argument(None, help="Run id to inspect")) 
     except EXPECTED_ERRORS + (NoSuchRunError,) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
+
+
+@app.command("review-branch")
+def review_branch(
+    run_id: str = typer.Argument(..., help="Run whose change to review"),
+    into: str = typer.Option("main", "--into", help="Branch the run's change would merge into"),
+) -> None:
+    """Show what a run changed, measured from the commit it started at.
+
+    Read-only: it reads the run's saved starting commit and branch, calls no
+    model, and moves no branch, ref, or working-tree file.
+    """
+    try:
+        repo = discover_repo(Path.cwd())
+        store_root = RunStore.runs_directory(repo.root) / run_id
+        if not (store_root / "manifest.json").is_file():
+            raise NoSuchRunError(f"run {run_id!r} does not exist")
+        manifest = RunStore(repo.root, run_id).read_manifest()
+        # The run's own record governs; the project file is read only when the
+        # run predates that record.
+        fence = recorded_fence(manifest) or ScopeFence.from_config(_project_config(repo).scope)
+        review = review_run(repo, manifest, into=into, fence=fence)
+        typer.echo(render(review))
+    except EXPECTED_ERRORS + (NoSuchRunError,) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    if review.blocks:
+        raise typer.Exit(1)
 
 
 @app.command()

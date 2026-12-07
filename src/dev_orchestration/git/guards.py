@@ -54,6 +54,11 @@ PROHIBITED_VERBS = {
 # Widening this set is a deliberate act. Add a verb only alongside the call
 # site that needs it, and only after checking it cannot reach a remote or
 # discard uncommitted work.
+#
+# `rev-list` and `merge-tree` were added for `dev-orch review-branch`. Both
+# only read commit history: neither reaches a remote, and `merge-tree
+# --write-tree` writes no ref and no index entry, leaving the working tree
+# alone.
 ALLOWED_VERBS = frozenset(
     {
         "add",
@@ -65,8 +70,10 @@ ALLOWED_VERBS = frozenset(
         "config",
         "diff",
         "ls-files",
-        "rev-parse",
+        "merge-tree",
         "read-tree",
+        "rev-list",
+        "rev-parse",
         "status",
         "worktree",
     }
