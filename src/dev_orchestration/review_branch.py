@@ -13,13 +13,35 @@ from dataclasses import dataclass, field
 
 from dev_orchestration.config.models import Scope
 from dev_orchestration.domain.run import RunManifest
-from dev_orchestration.git.repo import GitCommandError, GitRepo
+from dev_orchestration.git.repo import FileDeletions, GitCommandError, GitRepo
 from dev_orchestration.scope import ScopeFence
 
 # Written by the runner when a run reaches a terminal state. Named in the
 # report whenever the branch cannot be read, so the operator still has a way
 # to see the change.
 SAVED_CHANGE_ARTIFACT = "execution/final-change.patch"
+
+# Deleted lines are shown for every tracked Markdown file and everything under
+# the repository's top-level roles/ directory: the places where a rule an agent
+# follows is written down. At most this many deleted lines are printed per
+# file; the count always covers all of them.
+DELETED_LINES_SHOWN_PER_FILE = 20
+_DELETED_LINE_WIDTH = 160
+
+
+@dataclass(frozen=True)
+class DeletedFromFile:
+    """One document or role file that lost lines, with the first few of them."""
+
+    path: str
+    old_path: str | None
+    count: int
+    shown: list[str]
+
+
+def in_deletion_scope(path: str) -> bool:
+    """True for a Markdown file anywhere, or any file under the top-level roles/."""
+    return path.lower().endswith(".md") or path.startswith("roles/")
 
 
 @dataclass(frozen=True)
@@ -40,6 +62,10 @@ class RunReview:
     conflicts: list[str] = field(default_factory=list)
     merge_conflicted: bool = False
     merge_error: str | None = None
+    # Lines taken out of documents and role files, from the starting commit to
+    # the run's final commit.
+    deletions: list[DeletedFromFile] = field(default_factory=list)
+    deletions_error: str | None = None
     # Set when the branch could not be read at all; the body becomes one sentence.
     unavailable: str | None = None
 
@@ -47,6 +73,27 @@ class RunReview:
     def blocks(self) -> bool:
         """True when the report itself is a verdict against shipping."""
         return bool(self.out_of_scope) or self.merge_conflicted
+
+    @property
+    def incomplete_reasons(self) -> list[str]:
+        """Why this report cannot be relied on as a whole. Empty means complete."""
+        reasons = []
+        if self.unavailable:
+            reasons.append("the run's branch could not be read")
+        if self.merge_error is not None:
+            reasons.append("the merge check did not run")
+        if self.deletions_error is not None:
+            reasons.append("the deleted-line check did not run")
+        return reasons
+
+    @property
+    def complete(self) -> bool:
+        """True only when every check in the report ran.
+
+        Separate from ``blocks`` on purpose: a check that could not run is not
+        a clean result, and ``blocks`` leaves the command's exit code alone.
+        """
+        return not self.incomplete_reasons
 
 
 def recorded_fence(manifest: RunManifest) -> ScopeFence | None:
@@ -83,6 +130,9 @@ def review_run(
             unavailable=_unavailable_reason(branch, missing_branch),
         )
     changed = repo.changed_paths_between(start, branch)
+    deletions, deletions_error = _deleted_from_documents(
+        repo, start, manifest.git.final_commit or branch
+    )
     into_changed = repo.changed_paths_between(start, into)
     try:
         conflicted: list[str] | None = repo.merge_conflict_paths(branch, into)
@@ -104,7 +154,35 @@ def review_run(
         conflicts=conflicted or [],
         merge_conflicted=conflicted is not None,
         merge_error=merge_error,
+        deletions=deletions,
+        deletions_error=deletions_error,
     )
+
+
+def _deleted_from_documents(
+    repo: GitRepo, start: str, tip: str
+) -> tuple[list[DeletedFromFile], str | None]:
+    """Collect the lines removed from documents and role files, or say why not."""
+    try:
+        found: list[DeletedFromFile] = []
+        for entry in repo.deleted_line_counts(start, tip):
+            if not (in_deletion_scope(entry.path) or _old_path_in_scope(entry)):
+                continue
+            paths = [entry.path] if entry.old_path is None else [entry.old_path, entry.path]
+            text = repo.deleted_lines(start, tip, paths)[:DELETED_LINES_SHOWN_PER_FILE]
+            found.append(
+                DeletedFromFile(
+                    path=entry.path, old_path=entry.old_path, count=entry.count, shown=text
+                )
+            )
+    except (GitCommandError, ValueError, IndexError) as exc:
+        # A check that could not run must not read as "nothing was deleted".
+        return [], str(exc)
+    return sorted(found, key=lambda item: item.path), None
+
+
+def _old_path_in_scope(entry: FileDeletions) -> bool:
+    return entry.old_path is not None and in_deletion_scope(entry.old_path)
 
 
 def render(review: RunReview) -> str:
@@ -112,12 +190,15 @@ def render(review: RunReview) -> str:
     lines = [_header(review)]
     if review.unavailable:
         lines.append(review.unavailable)
-        return "\n".join(lines)
-    lines.append(_listed("Changed by the run", review.changed))
-    lines.append(_listed("Outside the scope fence", review.out_of_scope))
-    lines.append(_drift(review))
-    lines.append(_listed("Changed on both sides", review.both_sides))
-    lines.append(_merge(review))
+    else:
+        lines.append(_listed("Changed by the run", review.changed))
+        lines.append(_listed("Outside the scope fence", review.out_of_scope))
+        lines.append(_drift(review))
+        lines.append(_listed("Changed on both sides", review.both_sides))
+        lines.append(_merge(review))
+        lines.append(_deletions(review))
+    if not review.complete:
+        lines.append(f"Report incomplete: {'; '.join(review.incomplete_reasons)}.")
     return "\n".join(lines)
 
 
@@ -141,6 +222,30 @@ def _drift(review: RunReview) -> str:
         return f"{review.into} has not moved since the starting commit"
     commits = "commit" if review.drift == 1 else "commits"
     return f"{review.into} is {review.drift} {commits} ahead of the starting commit"
+
+
+def _deletions(review: RunReview) -> str:
+    title = "Lines deleted from documents and role files"
+    if review.deletions_error is not None:
+        return f"{title}: not checked ({review.deletions_error})"
+    if not review.deletions:
+        return f"{title}: none"
+    total = sum(item.count for item in review.deletions)
+    files = "file" if len(review.deletions) == 1 else "files"
+    lines = [f"{title} ({total} in {len(review.deletions)} {files}):"]
+    for item in review.deletions:
+        name = item.path if item.old_path is None else f"{item.path} (was {item.old_path})"
+        lines.append(f"  {name}: {item.count} deleted")
+        lines.extend(f"    - {_clip(text)}" for text in item.shown)
+        if item.count > len(item.shown):
+            lines.append(f"    ... and {item.count - len(item.shown)} more")
+    return "\n".join(lines)
+
+
+def _clip(text: str) -> str:
+    if len(text) <= _DELETED_LINE_WIDTH:
+        return text
+    return text[:_DELETED_LINE_WIDTH] + "..."
 
 
 def _merge(review: RunReview) -> str:

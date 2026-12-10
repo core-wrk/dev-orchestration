@@ -14,6 +14,15 @@ from dev_orchestration.git import guards
 GIT_TIMEOUT_SECONDS = 120
 
 
+@dataclass(frozen=True)
+class FileDeletions:
+    """Lines one file lost between two commits."""
+
+    path: str
+    old_path: str | None
+    count: int
+
+
 class GitCommandError(RuntimeError):
     """A git invocation exited non-zero."""
 
@@ -463,6 +472,60 @@ class GitRepo:
         """Return the paths whose content differs between two commits."""
         output = self.run_git("diff", "--name-only", "-z", base, tip, strip=False)
         return sorted({path for path in output.split("\0") if path})
+
+    def deleted_line_counts(self, base: str, tip: str) -> list[FileDeletions]:
+        """Count the lines each file lost between two commits, following renames.
+
+        A renamed file is one entry that carries its old path, not a deletion
+        plus an addition. Binary files have no line count and are left out.
+        Files that lost nothing are left out too.
+        """
+        output = self.run_git("diff", "--numstat", "-M", "-z", base, tip, strip=False)
+        parts = output.split("\0")
+        found: list[FileDeletions] = []
+        index = 0
+        while index < len(parts):
+            head = parts[index]
+            index += 1
+            if not head:
+                continue
+            _added, deleted, path = head.split("\t", 2)
+            old_path = None
+            if path == "":
+                # A rename lists the old and new path as the next two fields.
+                old_path, path = parts[index], parts[index + 1]
+                index += 2
+            if deleted != "-" and int(deleted) > 0:
+                found.append(FileDeletions(path=path, old_path=old_path, count=int(deleted)))
+        return found
+
+    def deleted_lines(self, base: str, tip: str, paths: list[str]) -> list[str]:
+        """Return the text of the lines removed from ``paths`` between two commits."""
+        output = self.run_git(
+            "diff",
+            "-M",
+            "--unified=0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            base,
+            tip,
+            "--",
+            *paths,
+            strip=False,
+        )
+        lines: list[str] = []
+        in_hunk = False
+        # Split on newlines only: str.splitlines also breaks on form feeds and
+        # other separators that can sit inside a line of prose.
+        for line in output.split("\n"):
+            if line.startswith("diff --git"):
+                in_hunk = False
+            elif line.startswith("@@"):
+                in_hunk = True
+            elif in_hunk and line.startswith("-"):
+                lines.append(line[1:])
+        return lines
 
     def merge_conflict_paths(self, left: str, right: str) -> list[str] | None:
         """Return the paths a merge of two commits would leave conflicted.
