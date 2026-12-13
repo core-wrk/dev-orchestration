@@ -10,9 +10,11 @@ framework choice and test layout.
 
 ## Purpose
 
-This repository is a local-first, vendor-neutral control plane for coding-agent
-workflows. It standardizes role boundaries, scope, evidence, validation, and
-handoffs; providers and model names are replaceable implementations.
+This repository implements `dev-orch`, a local-first control plane for
+coding-agent workflows. It manages isolated worktrees, role assignments,
+planning, validation, review, verification, recovery, and run evidence.
+See `README.md` for the current CLI, run paths, and defaults. The checked-in
+code and `.ai/project.yaml` are authoritative when documentation differs.
 
 ## Never allowed autonomously
 
@@ -95,12 +97,7 @@ Decided 2026-09-01 from the `helmfast-OS` pilot. Full record: ADR-002.
 
 ## Decisions
 
-Settled questions live in one register, not in this file:
-
-```text
-/Users/andrewodonnell/GitRepos/helmfast/modules/dev-orchestration-spec/docs/decisions/README.md
-```
-
-Read it before assuming a rule here is current. Rules restated above are binding
-on their own; the register carries the reasoning, the evidence, and whether a
-decision still stands.
+The companion `dev-orchestration-spec` repository contains a decisions
+register at `docs/decisions/README.md`, when that repository is available.
+Use the local implementation and project configuration to determine current
+behavior. Some historical documents describe earlier implementations.

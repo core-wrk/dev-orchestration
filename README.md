@@ -1,4 +1,97 @@
 
+# Dev Orchestration
+
+Dev Orchestration (`dev-orch`) coordinates coding-agent work in a local Git
+repository. It classifies a request, prepares an isolated worktree, runs the
+appropriate planning, implementation, validation, review, and verification
+stages, and records the run and its evidence. The workflow depends on the
+task tier and the repository's configuration. A successful run can create a
+local commit; it does not push, merge, or deploy.
+
+## Install and prepare a repository
+
+Python 3.13 or later and Git are required. Install this project into a virtual
+environment, then prepare a project configuration for the repository where
+you want to run it:
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+. .venv/bin/activate
+cd /path/to/target-repository
+dev-orch init --config /path/to/prepared-project.yaml
+dev-orch doctor
+```
+
+Alternatively, invoke the installed `dev-orch` binary by its absolute path.
+`init` creates `AGENTS.md`, `.ai/project.yaml`, and `.ai/context.md`
+in the current repository. It requires a prepared configuration; it does not
+discover a complete contract automatically. `--force` can regenerate the
+first two files, with checks for uncommitted changes. `.ai/context.md` is
+created only when missing. Run `init` from the target repository, and use
+`dev-orch doctor` to check its contract and local tools.
+
+The configuration declares the allowed modification scope, validation gates,
+context sources, approval settings, and optional role overrides. The scope and
+context-source rules serve different purposes. Configure validation commands
+that are appropriate for the project. Commands containing `deploy`, `wrangler`,
+`publish`, `push`, `merge`, or `release` are refused.
+
+A minimal starting configuration is shown below. Adjust the scope and replace
+the example gate with commands that have been verified in the target project.
+The `required_for` values determine which tiers run each gate.
+
+```yaml
+schema_version: '1.0'
+project:
+  name: my-project
+  class: internal_utility
+scope:
+  include: ['src/', 'tests/', 'README.md']
+  exclude: ['.git/', '.ai/']
+validation:
+  test:
+    command: python -m pytest
+    required_for: [trivial, standard, substantial]
+```
+
+## Start and inspect a run
+
+Start from a clean Git checkout and give each task a stable goal ID. Explicit
+acceptance criteria make the final verification easier to evaluate:
+
+```sh
+dev-orch run 'Describe the change' --goal example-1 \
+  --criterion 'Describe an observable result' --path subscription
+dev-orch runs
+dev-orch status RUN_ID
+dev-orch review-branch RUN_ID --into main
+```
+
+`--goal` is required. `--plan` imports an external plan, `--tier` overrides
+classification, and `--criterion` can be repeated. A lower tier requires
+`--downgrade-reason`. The default path is `deepseek`, so choose a path
+explicitly when you want to use a subscription. Use `dev-orch run --help` for
+the full list of options.
+
+Runs save their records under `.ai/runs/`. By default, implementation worktrees
+are created under `~/.dev-orchestration/worktrees/`. `status` shows the current
+state and next action. `review-branch` reports the run's changed files from its
+starting commit and compares them with the target
+branch. It does not merge the run.
+
+Trivial runs execute, validate, and verify without a separate implementation
+review. Standard and substantial runs add planning, plan review,
+reconciliation, and implementation review. Substantial runs include an
+approval stage, with human approval controlled by project policy and disabled
+by default. `high_risk` has no implemented execution path and is escalated.
+
+`resume` continues an interrupted run, `retry` relaunches an eligible failed
+run, and `restart` rechecks an existing implementation in a linked run. Use
+`cancel`, `cleanup-run`, `usage`, and `scheduler` as needed. `cloud` links a
+subscription run to a cloud session, and `approve` approves a saved plan for
+such a linked run. Each command provides its own `--help`.
+
 ## Choosing a run path
 
 Every command that starts or continues model work (`run`, `resume`, `restart`,
@@ -29,14 +122,11 @@ that path named, for example `--path subscription`.
   ```
 
 `adapter: deepseek` uses the OpenRouter model named by `deepseek_model` in
-`~/.dev-orchestration/config.yaml` (default `@preset/dorch-deepseek`). Any role on
-DeepSeek sends everything it is given (request, plan, code and context files) to
-OpenRouter's providers. The default preset was checked in the OpenRouter console
-on 2026-12-06 and is set to: `zdr: true` (zero data retention), `data_collection:
-"deny"` (no training), `only` and `order` `deepinfra` then `parasail`, `quantizations`
-`fp8`, `allow_fallbacks: true`, `require_parameters: true`. It is approved for
-private code. dev-orch cannot verify the preset itself; it only names it, so
-re-check the console if you change the preset or point `deepseek_model` at another.
+`~/.dev-orchestration/config.yaml` (default `@preset/dorch-deepseek`). That
+preset must exist in the OpenRouter account being used, or `deepseek_model`
+must be set to an available model or preset. DeepSeek roles send their supplied
+request, plan, code, and context to OpenRouter's providers. The application
+cannot verify an OpenRouter preset's provider routing or retention settings.
 
 A run keeps its path. Resuming, restarting or retrying it on a different path is
 refused. `status` and the scheduler read the path the run was started on. Only
@@ -49,10 +139,10 @@ on another. `--vendor` is optional and only allowed with `--path subscription`.
 
 | `--vendor` | Planning and review | Every other role |
 |---|---|---|
-| `mix` (default) | today's Claude and Codex split | |
+| `mix` (default) | Claude Opus plans and reviews implementation; Codex Sol reviews plans | Codex Luna classifies, implements and verifies; Claude Sonnet reconciles plans |
 | `claude` | Claude Opus | Claude Sonnet |
 | `codex` | Codex Sol | Codex Luna |
-| `antigravity` | Gemini 3.8 Flash, high effort | the same; the classifier runs at low effort |
+| `antigravity` | Gemini 4 Neon plans; Gemini 4 Carbon reviews, high effort | Gemini 4 Neon implements; Gemini 4 Hydrogen handles the remaining roles, with low effort for classification and high effort otherwise |
 
 Your own role settings still apply on top. In a one-vendor mode, a setting that
 puts a role on another vendor is refused, naming the role. `adapter: antigravity`
@@ -104,12 +194,14 @@ verification still runs on the new vendor.
 
 ## Releasing
 
-Other repos and the scheduler run a frozen copy of `dev-orch`, so editing or switching
-branches in this checkout never disturbs work in progress.
+The optional promotion workflow installs a frozen copy of `dev-orch` for other
+repos and the scheduler. An editable virtual-environment installation continues
+to run the checkout's live code.
 
 - `dev-orch` is the frozen copy. It changes only when you run `dev-orch-dev promote`,
   which installs the latest commit (uncommitted edits are ignored) and switches to it.
-- `dev-orch-dev` runs this checkout's live code. Use it to try changes.
+- `dev-orch-dev` points to this checkout's live virtual environment when it
+  exists at promotion time. Use it to try changes.
 - `dev-orch --version` shows which commit the frozen copy came from.
 
 ## Recovering an implementation
