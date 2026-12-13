@@ -1,6 +1,8 @@
 
 # Dev Orchestration
 
+Copyright 2026 Core Wrk LLC. Licensed under the [Apache License 2.0](LICENSE).
+
 Dev Orchestration (`dev-orch`) coordinates coding-agent work in a local Git
 repository. It classifies a request, prepares an isolated worktree, runs the
 appropriate planning, implementation, validation, review, and verification
