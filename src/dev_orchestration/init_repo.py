@@ -8,6 +8,7 @@ which are rendered wholly from `config` and so lose nothing by being
 rewritten.
 """
 
+import os
 from pathlib import Path
 
 import yaml
@@ -65,13 +66,31 @@ def render_project_yaml(config: ProjectConfig) -> str:
     return yaml.safe_dump(config.model_dump(by_alias=True, mode="json"), sort_keys=False)
 
 
-# The one place settled cross-repository questions are recorded. Generated AGENTS.md
-# files point here instead of restating decisions that then drift out of date.
-DECISIONS_REGISTER = "/Users/andrewodonnell/GitRepos/helmfast/modules/dev-orchestration-spec/docs/decisions/README.md"
+# Optional: where settled cross-repository questions are recorded. When this environment
+# variable names a file, generated AGENTS.md files point there instead of restating
+# decisions that then drift out of date. When unset, the Decisions section is omitted.
+DECISIONS_REGISTER_ENV = "DEV_ORCH_DECISIONS_REGISTER"
 
 
 def render_agents_md(config: ProjectConfig) -> str:
-    decisions_register = DECISIONS_REGISTER
+    decisions_register = os.environ.get(DECISIONS_REGISTER_ENV, "").strip()
+    decisions_section = (
+        f"""
+## Decisions
+
+Settled questions live in one register, not in this file:
+
+```text
+{decisions_register}
+```
+
+Read it before assuming a rule here is current. Rules restated above are binding
+on their own; the register carries the reasoning, the evidence, and whether a
+decision still stands.
+"""
+        if decisions_register
+        else ""
+    )
     scope_in = "\n".join(f"- `{p}`" for p in config.scope.include)
     scope_out = "\n".join(f"- `{p}`" for p in config.scope.exclude) or "- (none)"
     commands = (
@@ -157,19 +176,7 @@ it — GSD subagents honour neither the scope fence nor the validation deny-list
 A GSD plan enters only as an external approved plan (`plan_origin: external`).
 
 Decided 2026-09-01 from the `helmfast-OS` pilot. Full record: ADR-002.
-
-## Decisions
-
-Settled questions live in one register, not in this file:
-
-```text
-{decisions_register}
-```
-
-Read it before assuming a rule here is current. Rules restated above are binding
-on their own; the register carries the reasoning, the evidence, and whether a
-decision still stands.
-"""
+{decisions_section}"""
 
 
 def render_context_md(config: ProjectConfig) -> str:

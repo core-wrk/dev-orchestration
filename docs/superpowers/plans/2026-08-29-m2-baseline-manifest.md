@@ -3,7 +3,7 @@
 This manifest records the dirty implementation state admitted to the local
 `fix/m2-remediation` branch before remediation work began.
 
-- Repository: `/Users/andrewodonnell/GitRepos/dev-orchestration`
+- Repository: `~/GitRepos/dev-orchestration`
 - Expected HEAD: `9d20cf882cea94d17ec8370dba2309accd32fb98`
 - Expected branch: `main`
 - Tracked diff SHA-256 (`git diff --binary HEAD`):

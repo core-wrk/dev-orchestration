@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage 1B version 3: re-run the runs that hit the repair scope stop (A I5 and B I3 in version 1,
 # A I6 in version 2) with the corrective-retry guard on top of the version 2 prompts.
-cd /Users/andrewodonnell/GitRepos/dev-orchestration || exit 1
+cd ~/GitRepos/dev-orchestration || exit 1
 set -a; . ./.env; set +a
 P=".venv/bin/python -I docs/open-weight/stage1b/replay.py --cap-usd 3 --max-hours 3"
 L=~/.dev-orchestration/open-weight-screen/stage1b-runs

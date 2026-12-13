@@ -2524,7 +2524,7 @@ git commit -m "feat(init): additive repository contract generation"
 - [ ] **Step 1: Prove helmfast-OS's validation commands before configuring them**
 
 ```bash
-cd /Users/andrewodonnell/GitRepos/helmfast/helmfast-OS
+cd ~/GitRepos/helmfast/helmfast-OS
 .venv/bin/python -m pytest --collect-only -q | tail -3
 .venv/bin/python -m ruff --version
 ```
@@ -2605,9 +2605,9 @@ git:
 - [ ] **Step 3: Onboard helmfast-OS on a branch**
 
 ```bash
-cd /Users/andrewodonnell/GitRepos/helmfast/helmfast-OS
+cd ~/GitRepos/helmfast/helmfast-OS
 git checkout -b ai/onboard-dev-orchestration
-/Users/andrewodonnell/GitRepos/dev-orchestration/.venv/bin/dev-orch init --config /tmp/helmfast-os-project.yaml
+~/GitRepos/dev-orchestration/.venv/bin/dev-orch init --config /tmp/helmfast-os-project.yaml
 ```
 
 Expected: three files written. If `init` refuses because `AGENTS.md` exists, stop and report — do not pass `--force` without checking what is there.
@@ -2698,9 +2698,9 @@ git:
 ```
 
 ```bash
-cd /Users/andrewodonnell/GitRepos/helmfast/helmfast-app
+cd ~/GitRepos/helmfast/helmfast-app
 git checkout -b ai/onboard-dev-orchestration
-/Users/andrewodonnell/GitRepos/dev-orchestration/.venv/bin/dev-orch init --config /tmp/helmfast-app-project.yaml
+~/GitRepos/dev-orchestration/.venv/bin/dev-orch init --config /tmp/helmfast-app-project.yaml
 git add AGENTS.md .ai/project.yaml .ai/context.md
 git commit -m "chore: onboard to dev-orchestration repository contract"
 ```
@@ -2708,7 +2708,7 @@ git commit -m "chore: onboard to dev-orchestration repository contract"
 - [ ] **Step 8: Prove helmfast-site's build command, then onboard**
 
 ```bash
-cd /Users/andrewodonnell/GitRepos/helmfast/helmfast-site
+cd ~/GitRepos/helmfast/helmfast-site
 npm run build
 ```
 
@@ -2755,7 +2755,7 @@ git:
 
 ```bash
 git checkout -b ai/onboard-dev-orchestration
-/Users/andrewodonnell/GitRepos/dev-orchestration/.venv/bin/dev-orch init --config /tmp/helmfast-site-project.yaml
+~/GitRepos/dev-orchestration/.venv/bin/dev-orch init --config /tmp/helmfast-site-project.yaml
 git add AGENTS.md .ai/project.yaml .ai/context.md
 git commit -m "chore: onboard to dev-orchestration repository contract"
 ```
@@ -2775,8 +2775,8 @@ validation command or invoked by any run. Deployment is manual.
 ```bash
 for repo in helmfast-OS helmfast-app helmfast-site; do
   echo "=== $repo ==="
-  (cd /Users/andrewodonnell/GitRepos/helmfast/$repo && \
-   /Users/andrewodonnell/GitRepos/dev-orchestration/.venv/bin/dev-orch doctor)
+  (cd ~/GitRepos/helmfast/$repo && \
+   ~/GitRepos/dev-orchestration/.venv/bin/dev-orch doctor)
 done
 ```
 
@@ -2790,7 +2790,7 @@ Append an "M1 outcome" section to the design document noting: the ruff gap,
 whether `npm run build` passed, and any check that failed. Then:
 
 ```bash
-cd /Users/andrewodonnell/GitRepos/dev-orchestration
+cd ~/GitRepos/dev-orchestration
 git add docs/superpowers/specs/2026-08-25-dev-orchestration-v1-design.md
 git commit -m "docs(design): record M1 onboarding outcome"
 ```
@@ -2802,7 +2802,7 @@ git commit -m "docs(design): record M1 onboarding outcome"
 Run before declaring M1 complete. Every line must be evidenced by output, not asserted.
 
 ```bash
-cd /Users/andrewodonnell/GitRepos/dev-orchestration
+cd ~/GitRepos/dev-orchestration
 .venv/bin/python -m pytest -v
 .venv/bin/python -m ruff check src tests
 .venv/bin/dev-orch --help

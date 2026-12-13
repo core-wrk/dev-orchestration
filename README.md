@@ -194,6 +194,28 @@ Not kept: plan approval or review by the old vendor's models is not redone, so o
 vendor's reviewer may have approved a plan that another vendor carries out. Final
 verification still runs on the new vendor.
 
+## Adding a model provider
+
+A provider is one adapter file plus a few registrations:
+
+1. Add `src/dev_orchestration/adapters/<name>.py` with a class that implements the
+   `AgentAdapter` protocol in `adapters/base.py` (`healthcheck`, `run`, `supports`,
+   `observe_usage`). Use `adapters/antigravity.py` as the model.
+2. Declare `read_only_review` in `supports()` only if the provider has a real
+   read-only mode. The registry refuses to bind the six read-only roles to an
+   adapter that does not, so a provider without one can only take
+   `implementation_worker`.
+3. In `adapters/registry.py`, add a `Vendor` value, a `VENDOR_ROLES` entry, and the
+   adapter in `default_registry`. Add the adapter's health check to `doctor.py`.
+4. Add tests beside `tests/adapters/test_vendor.py`, using `FakeAdapter` for
+   anything that would otherwise call the provider. Tests marked `live` are skipped
+   by default.
+5. Run `ruff check .` and `python -m pytest` before opening a pull request. CI runs
+   the same two commands.
+
+Optional: `DEV_ORCH_DECISIONS_REGISTER` names a file that `dev-orch init` links from
+the generated `AGENTS.md`. Without it, that section is left out.
+
 ## Releasing
 
 The optional promotion workflow installs a frozen copy of `dev-orch` for other

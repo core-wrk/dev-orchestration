@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-25
 **Status:** Approved for implementation planning
-**Source specification:** `/Users/andrewodonnell/GitRepos/dev-orchestration-spec` (13 documents)
+**Source specification:** `~/GitRepos/dev-orchestration-spec` (13 documents)
 **Pilot:** `helmfast-OS`, `helmfast-app`, `helmfast-site`
 
 ---
@@ -41,7 +41,7 @@ These were verified on the machine on 2026-08-25, not assumed.
 
 ### 3.1 The pilot target is four repos, not one
 
-`/Users/andrewodonnell/GitRepos/helmfast` is an umbrella directory, not a repository. It
+`~/GitRepos/helmfast` is an umbrella directory, not a repository. It
 contains four independent git repos plus two empty directories (`planning/`, `.claude/`).
 The specification's `helmfast-os` corresponds to only one of them.
 

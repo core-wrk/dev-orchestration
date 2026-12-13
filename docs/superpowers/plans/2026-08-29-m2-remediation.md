@@ -14,7 +14,7 @@
 
 ## Global Constraints
 
-- Repository: `/Users/andrewodonnell/GitRepos/dev-orchestration`. All paths below are relative to it.
+- Repository: `~/GitRepos/dev-orchestration`. All paths below are relative to it.
 - Python floor becomes `>=3.13` (Task 5). Do not use any API newer than 3.13.
 - Interpreter for every command: `.venv/bin/python`. Never the system Python.
 - `ruff check .` and `ruff format --check src tests` must pass at the end of **every** task.

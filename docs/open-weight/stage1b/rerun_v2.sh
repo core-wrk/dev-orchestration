@@ -2,7 +2,7 @@
 # Queued re-run of the three runs that escalated (A I5 and B I3 on repair scope, A I6 on a scratch
 # file), with the revised reviewer and worker prompts. Waits for the version-1 launcher to finish so the in-flight
 # runs keep their frozen framework, then applies and commits the prompts and runs all three in parallel.
-cd /Users/andrewodonnell/GitRepos/dev-orchestration || exit 1
+cd ~/GitRepos/dev-orchestration || exit 1
 set -a; . ./.env; set +a
 LAUNCHER=$1
 while kill -0 "$LAUNCHER" 2>/dev/null; do sleep 30; done

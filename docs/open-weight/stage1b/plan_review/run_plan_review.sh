@@ -1,7 +1,7 @@
 #!/bin/sh
 # Planted-flaw plan-review test: 14 plans x 2 models x 3 repeats = 84 reviews, in four parallel
 # lanes (two per model) through the Stage 1B presets. Run only after the answer key is approved.
-cd /Users/andrewodonnell/GitRepos/dev-orchestration || exit 1
+cd ~/GitRepos/dev-orchestration || exit 1
 set -a; . ./.env; set +a
 export SCREEN_PARALLEL=1  # shared spend counter: cost comes from tokens
 R="--round plan-review --route dsflash=@preset/dorch-deepseek --route qwen=@preset/dorch-qwen --repeat 3"

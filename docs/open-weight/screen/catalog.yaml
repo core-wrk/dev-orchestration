@@ -263,9 +263,9 @@ tests:
     extra_inputs: &engine_contracts
       engine-contracts: {repo: engine, path: contracts}
     path_rewrites: &engine_paths
-      /Users/andrewodonnell/GitRepos/claimcode/claimcode-payer-rules-engine/contracts/: "inputs/engine-contracts/"
-      /Users/andrewodonnell/GitRepos/claimcode/claimcode-payer-rules-engine/docs/03-epics-and-features/backlog/epic-091-payer-rule-contract/implementation/plan-phase-2a-app-ingest.md: "inputs/plan.md"
-      /Users/andrewodonnell/GitRepos/claimcode/claimcode-app: "the repository root"
+      ~/GitRepos/claimcode/claimcode-payer-rules-engine/contracts/: "inputs/engine-contracts/"
+      ~/GitRepos/claimcode/claimcode-payer-rules-engine/docs/03-epics-and-features/backlog/epic-091-payer-rule-contract/implementation/plan-phase-2a-app-ingest.md: "inputs/plan.md"
+      ~/GitRepos/claimcode/claimcode-app: "the repository root"
     oracle:
       ref: 342fdd6695f62b4cf26e32cca74b85abe0421998
       replace:
