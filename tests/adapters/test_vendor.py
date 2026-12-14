@@ -21,7 +21,7 @@ from dev_orchestration.domain.enums import RunState
 from dev_orchestration.git.repo import GitRepo
 from dev_orchestration.workflow.runner import execute_run
 from tests.adapters.test_run_path import KEY, project
-from tests.test_cli_run import repo
+from tests.test_cli_run import opted_in, repo
 from tests.workflow.test_resume import CRITERIA, Scripted, registry
 
 
@@ -114,8 +114,8 @@ def test_resume_with_another_vendor_is_refused(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "default_registry", other_vendor)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        cli.app, ["resume", "--path", "subscription", "--vendor", "claude", first.run_id]
+    result = opted_in(
+        ["resume", "--path", "subscription", "--vendor", "claude", first.run_id],
     )
     assert result.exit_code == 1
     assert "started on a different --vendor" in result.output

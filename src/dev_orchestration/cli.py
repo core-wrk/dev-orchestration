@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,9 +19,11 @@ from dev_orchestration.adapters.registry import (
     ReadOnlyRoleUnsupportedError,
     RunPath,
     RunPathError,
+    SubscriptionAllowanceError,
     Vendor,
     default_registry,
     provider_label,
+    subscription_roles,
 )
 from dev_orchestration.artifacts.goals import GoalError, GoalLedger
 from dev_orchestration.artifacts.store import (
@@ -29,7 +32,12 @@ from dev_orchestration.artifacts.store import (
     RunClaimError,
     RunStore,
 )
-from dev_orchestration.config.models import DeniedCommandError, GlobalConfig, ProjectConfig
+from dev_orchestration.config.models import (
+    DeniedCommandError,
+    GlobalConfig,
+    ProjectConfig,
+    RoleConfig,
+)
 from dev_orchestration.config.resolver import ProtectedRuleViolation
 from dev_orchestration.context.assembler import ContextContractError
 from dev_orchestration.domain.enums import RunState, Tier
@@ -225,6 +233,14 @@ PATH_HELP = (
     "on DeepSeek). Defaults to deepseek."
 )
 PATH_OPTION = typer.Option(RunPath.DEEPSEEK, "--path", help=PATH_HELP, case_sensitive=False)
+ALLOW_SUBSCRIPTION_HELP = (
+    "Opt in to spending your Claude, Codex, or Antigravity plan allowance. Needed whenever "
+    "--path would run a role on a subscription, and confirmed at a yes/no prompt that "
+    "defaults to no. Without a terminal the command is refused."
+)
+ALLOW_SUBSCRIPTION_OPTION = typer.Option(
+    False, "--allow-subscription", help=ALLOW_SUBSCRIPTION_HELP
+)
 OPENROUTER_KEYCHAIN_SERVICE = "OPENROUTER_API_KEY"
 
 
@@ -267,11 +283,58 @@ SWITCH_VENDOR_HELP = (
 )
 
 
+def _stdin_is_interactive() -> bool:
+    """True when a person can answer a prompt; false for pipes, scripts, and agents."""
+    return sys.stdin.isatty()
+
+
+def _confirmed_at_the_terminal(question: str) -> bool:
+    """Ask one yes/no question and read the answer; only an explicit yes is a yes.
+
+    Read here rather than through typer.confirm so that the default is decided in
+    one place: an empty line, anything unrecognised, and end of input all refuse.
+    """
+    typer.echo(f"{question} [y/N] ", nl=False)
+    answer = sys.stdin.readline().strip().lower()
+    typer.echo()  # the typed answer is not echoed back, so close the prompt line
+    return answer in {"y", "yes"}
+
+
+def _require_subscription_consent(
+    path: RunPath | str, roles: Mapping[str, RoleConfig], allow_subscription: bool
+) -> None:
+    """Refuse subscription-backed model work unless the caller opted in and confirmed.
+
+    Called after the per-role provider table, so the operator sees exactly which
+    roles would spend plan allowance. Every refusal path raises before the caller
+    creates a run or calls a provider, so a refused command writes nothing.
+    """
+    spending = subscription_roles(path, roles)
+    if not spending:
+        return
+    listed = ", ".join(spending)
+    if not allow_subscription:
+        raise SubscriptionAllowanceError(
+            f"--path {RunPath(path).value} would run these roles on your subscription plans: "
+            f"{listed}. Pass --allow-subscription to opt in."
+        )
+    typer.echo(f"--allow-subscription given; {listed} will spend plan allowance", err=True)
+    if not _stdin_is_interactive():
+        raise SubscriptionAllowanceError(
+            "--allow-subscription needs an interactive terminal to confirm at, and stdin is "
+            f"not one; refusing to run {listed} on your subscription plans."
+        )
+    if not _confirmed_at_the_terminal(f"Run {listed} on your subscription plans?"):
+        raise SubscriptionAllowanceError("subscription work was not confirmed; nothing was run.")
+
+
 def _registry(
     config: ProjectConfig,
     global_config: GlobalConfig,
     path: RunPath | str,
     vendor: Vendor | str = Vendor.MIX,
+    *,
+    allow_subscription: bool = False,
 ):
     """Build the registry for a starting or continuing run and show who does each role."""
     if Vendor(vendor) is not Vendor.MIX and RunPath(path) is not RunPath.SUBSCRIPTION:
@@ -283,6 +346,7 @@ def _registry(
     typer.echo(f"--path {registry.path} --vendor {registry.vendor}", err=True)
     for role, binding in registry.roles.items():
         typer.echo(f"  {role:24} {provider_label(binding)}", err=True)
+    _require_subscription_consent(path, registry.roles, allow_subscription)
     return registry
 
 
@@ -352,6 +416,7 @@ def run(
     ),
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
+    allow_subscription: bool = ALLOW_SUBSCRIPTION_OPTION,
 ) -> None:
     """Execute one local run. It never pushes, merges, or deploys."""
     criteria = list(criterion or [])
@@ -386,7 +451,9 @@ def run(
             except ValueError as exc:
                 raise UnsupportedTierError(f"unknown or unsupported tier {tier!r}") from exc
         global_config = _global_config()
-        registry = _registry(config, global_config, path, vendor)
+        registry = _registry(
+            config, global_config, path, vendor, allow_subscription=allow_subscription
+        )
         outcome = execute_run(
             repo,
             config,
@@ -421,15 +488,19 @@ def approve(
     ),
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
+    allow_subscription: bool = ALLOW_SUBSCRIPTION_OPTION,
 ) -> None:
     """Approve the saved plan for a linked cloud run; resume separately in that session."""
     try:
         repo = discover_repo(Path.cwd())
         config = _project_config(repo)
+        registry = _registry(
+            config, _global_config(), path, vendor, allow_subscription=allow_subscription
+        )
         digest = approve_run(
             repo,
             config,
-            _registry(config, _global_config(), path, vendor),
+            registry,
             run_id,
             restored_worktree=checkout.resolve() if checkout is not None else None,
         )
@@ -440,10 +511,12 @@ def approve(
     checkout_arg = (
         f" --checkout {shlex.quote(str(checkout.resolve()))}" if checkout is not None else ""
     )
+    # The pasted resume would be refused without the same opt-in this command needed.
+    allow_arg = " --allow-subscription" if subscription_roles(path, registry.roles) else ""
     typer.echo(
         f"In the linked cloud checkout, run: dev-orch resume {run_id} --path {path.value} "
         f"--vendor {vendor.value} "
-        f"--checkpoint-digest {digest}{checkout_arg}"
+        f"--checkpoint-digest {digest}{checkout_arg}{allow_arg}"
     )
 
 
@@ -465,12 +538,15 @@ def resume(
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
     switch_vendor: bool = typer.Option(False, "--switch-vendor", help=SWITCH_VENDOR_HELP),
+    allow_subscription: bool = ALLOW_SUBSCRIPTION_OPTION,
 ) -> None:
     """Continue the first unfinished stage of an interrupted run."""
     try:
         repo = discover_repo(Path.cwd())
         config = _project_config(repo)
-        registry = _registry(config, _global_config(), path, vendor)
+        registry = _registry(
+            config, _global_config(), path, vendor, allow_subscription=allow_subscription
+        )
         outcome = resume_run(
             repo,
             config,
@@ -638,6 +714,7 @@ def restart(
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
     switch_vendor: bool = typer.Option(False, "--switch-vendor", help=SWITCH_VENDOR_HELP),
+    allow_subscription: bool = ALLOW_SUBSCRIPTION_OPTION,
 ) -> None:
     """Recheck an existing implementation in a new linked run."""
     try:
@@ -647,7 +724,7 @@ def restart(
         outcome = restart_run(
             repo,
             config,
-            _registry(config, global_config, path, vendor),
+            _registry(config, global_config, path, vendor, allow_subscription=allow_subscription),
             run_id,
             Path(global_config.worktree_root).expanduser(),
             from_stage=from_stage,
@@ -686,6 +763,7 @@ def retry(
     ),
     path: RunPath = PATH_OPTION,
     vendor: Vendor = VENDOR_OPTION,
+    allow_subscription: bool = ALLOW_SUBSCRIPTION_OPTION,
 ) -> None:
     """Relaunch a run that died after its plan was approved, continuing its saved change."""
     try:
@@ -768,7 +846,7 @@ def retry(
         outcome = execute_run(
             repo,
             config,
-            _registry(config, global_config, path, vendor),
+            _registry(config, global_config, path, vendor, allow_subscription=allow_subscription),
             old.request_text,
             Path(global_config.worktree_root).expanduser(),
             goal_id=old.goal_id,
@@ -947,6 +1025,14 @@ def scheduler_tick() -> None:
                 path=_saved_path(RunStore(repo.root, run_id)),
                 vendor=_saved_vendor(RunStore(repo.root, run_id)),
             )
+            # Unattended: nobody is here to confirm, so subscription work fails closed.
+            spending = subscription_roles(registry.path, registry.roles)
+            if spending:
+                raise SubscriptionAllowanceError(
+                    "no terminal, so subscription-backed work cannot be confirmed "
+                    f"({', '.join(spending)}); resume this run by hand with "
+                    "`dev-orch resume --allow-subscription`"
+                )
             outcome = resume_due(repo, config, registry, run_id, scheduler_queue=queue)
             if isinstance(outcome, CloudDelivery):
                 typer.echo(

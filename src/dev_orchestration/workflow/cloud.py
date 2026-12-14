@@ -226,8 +226,9 @@ def resume_cloud_due(
             "From the repository containing its .ai/runs artifacts, locate the restored "
             "isolated run worktree and run "
             f"`dev-orch resume {run_id} --checkout <RUN_WORKTREE_PATH> --path subscription "
-            f"--checkpoint-digest {digest}`. Preserve the existing branch, partial changes, "
-            "approved plan, scope, validation, and review gates. Do not push, open a PR, "
+            f"--allow-subscription --checkpoint-digest {digest}`. Preserve the existing branch, "
+            "partial changes, approved plan, scope, validation, and review gates. Do not push, "
+            "open a PR, "
             "merge, deploy, or publish. If the run artifacts or worktree snapshot are missing, "
             "stop and report that state."
         )

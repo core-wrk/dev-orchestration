@@ -4,7 +4,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from typer.testing import CliRunner
 
 import dev_orchestration.cli as cli_module
 from dev_orchestration.adapters.base import AgentTimeoutError
@@ -21,6 +20,7 @@ from tests.test_cli_run import (
     _failed_verification_source,
     _latest_manifest,
     _restart_cli,
+    opted_in,
 )
 from tests.workflow.run_helpers import execute_run
 from tests.workflow.test_resume import CONFIG, CRITERIA, Scripted, repo
@@ -157,8 +157,7 @@ def test_restart_switch_gives_the_new_run_the_new_vendor(tmp_path, monkeypatch):
         return original_run(request)
 
     adapter.run = interrupt_review
-    first = CliRunner().invoke(
-        cli_module.app,
+    first = opted_in(
         [
             "restart",
             "--path",
@@ -184,8 +183,8 @@ def test_restart_switch_gives_the_new_run_the_new_vendor(tmp_path, monkeypatch):
     (event,) = switch_events(root, paused.run_id)
     assert (event["from_vendor"], event["to_vendor"]) == ("mix", "claude")
 
-    resumed = CliRunner().invoke(
-        cli_module.app, ["resume", "--path", "subscription", "--vendor", "claude", paused.run_id]
+    resumed = opted_in(
+        ["resume", "--path", "subscription", "--vendor", "claude", paused.run_id],
     )
 
     assert resumed.exit_code == 0, resumed.output

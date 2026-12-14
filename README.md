@@ -64,7 +64,7 @@ acceptance criteria make the final verification easier to evaluate:
 
 ```sh
 dev-orch run 'Describe the change' --goal example-1 \
-  --criterion 'Describe an observable result' --path subscription
+  --criterion 'Describe an observable result' --path subscription --allow-subscription
 dev-orch runs
 dev-orch status RUN_ID
 dev-orch review-branch RUN_ID --into main
@@ -100,6 +100,16 @@ Every command that starts or continues model work (`run`, `resume`, `restart`,
 `retry`, `approve`) takes `--path`, which defaults to `deepseek`. Each start prints
 which provider does each role. Resuming a run that started on another path needs
 that path named, for example `--path subscription`.
+
+Work that spends a subscription plan is opt-in, one command at a time. Those five
+commands refuse it unless you add `--allow-subscription`, and then ask a yes/no
+question at the terminal that defaults to no. An empty answer, `n`, or no terminal
+at all refuses, and nothing is created or run. `--path deepseek` never asks,
+because every role is on OpenRouter. `--path custom` asks for the roles you left
+on a subscription. The opt-in is per command, so a script or an agent that omits
+the flag is refused rather than quietly spending your allowance. The unattended
+scheduler is treated the same way: it has no terminal, so a subscription run that
+pauses on a usage limit no longer resumes itself — resume it by hand.
 
 - `--path subscription` runs Claude and Codex through your own plans, as before.
   It needs the `claude` and `codex` programs, signed in. It refuses any role
@@ -172,8 +182,8 @@ When a subscription runs out partway through a run, continue the same run on ano
 vendor instead of starting over:
 
 ```text
-dev-orch resume RUN --path subscription --vendor antigravity --switch-vendor
-dev-orch restart RUN --path subscription --vendor antigravity --switch-vendor --reason "..."
+dev-orch resume RUN --path subscription --allow-subscription --vendor antigravity --switch-vendor
+dev-orch restart RUN --path subscription --allow-subscription --vendor antigravity --switch-vendor --reason "..."
 ```
 
 Without `--switch-vendor`, a different `--vendor` is refused and the message names the

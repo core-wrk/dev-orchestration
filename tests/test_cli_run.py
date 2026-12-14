@@ -158,6 +158,18 @@ def store(root, run_id, status):
     return result
 
 
+def opted_in(args, **kwargs):
+    """Invoke the CLI as a person who opted in to subscription-backed model work.
+
+    Adds --allow-subscription, stands in for a terminal, and answers "yes" at the
+    confirmation prompt. A test that invokes the CLI directly is asserting the refusal.
+    """
+    kwargs.setdefault("input", "y\n")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli_module, "_stdin_is_interactive", lambda: True)
+        return CliRunner().invoke(app, [*args, "--allow-subscription"], **kwargs)
+
+
 def test_status_shows_stage_and_next_action(tmp_path, monkeypatch):
     root = repo(tmp_path)
     store(root, "20260829-101500_standard_demo", RunState.IMPLEMENTATION_REVIEW)
@@ -353,7 +365,7 @@ def test_unsuccessful_commands_report_run_scoped_findings(tmp_path, monkeypatch,
         monkeypatch.setattr(cli_module, "execute_run", lambda *args, **kwargs: outcome)
         args = ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
 
-    result = CliRunner().invoke(app, args)
+    result = opted_in(args)
 
     assert result.exit_code == 1, result.output
     assert diagnostic.run_id in result.output
@@ -403,8 +415,7 @@ def test_status_unknown_run_fails_cleanly(tmp_path, monkeypatch):
 def test_run_refuses_unsupported_tier_without_traceback(tmp_path, monkeypatch):
     root = repo(tmp_path)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "run",
             "--path",
@@ -424,7 +435,7 @@ def test_run_refuses_unsupported_tier_without_traceback(tmp_path, monkeypatch):
 def test_run_requires_an_explicit_goal_id(tmp_path, monkeypatch):
     root = repo(tmp_path)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(app, ["run", "--path", "subscription", "add a flag"])
+    result = opted_in(["run", "--path", "subscription", "add a flag"])
     assert result.exit_code != 0
     assert "--goal" in result.output
 
@@ -432,8 +443,7 @@ def test_run_requires_an_explicit_goal_id(tmp_path, monkeypatch):
 def test_reviewed_plan_source_requires_an_external_plan(tmp_path, monkeypatch):
     root = repo(tmp_path)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "run",
             "--path",
@@ -453,8 +463,8 @@ def test_run_refuses_dirty_repository_and_names_file(tmp_path, monkeypatch):
     root = repo(tmp_path)
     (root / "scratch.txt").write_text("dirty\n")
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app, ["run", "--path", "subscription", "add a flag", "--goal", "flag"]
+    result = opted_in(
+        ["run", "--path", "subscription", "add a flag", "--goal", "flag"],
     )
     assert (
         result.exit_code == 1
@@ -494,8 +504,7 @@ def test_tier_override_is_effective_persisted_and_cannot_beat_minimum(tmp_path, 
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(accepted_adapter))
     _use_local_worktree(monkeypatch, accepted_root)
     monkeypatch.chdir(accepted_root)
-    accepted = CliRunner().invoke(
-        app,
+    accepted = opted_in(
         ["run", "--path", "subscription", "fix", "--goal", "accepted-fix", "--tier", "standard"],
     )
     assert accepted.exit_code == 0, accepted.output
@@ -510,8 +519,7 @@ def test_tier_override_is_effective_persisted_and_cannot_beat_minimum(tmp_path, 
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(rejected_adapter))
     _use_local_worktree(monkeypatch, rejected_root)
     monkeypatch.chdir(rejected_root)
-    rejected = CliRunner().invoke(
-        app,
+    rejected = opted_in(
         [
             "run",
             "--path",
@@ -553,8 +561,8 @@ scope:
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(minimum_adapter))
     _use_local_worktree(monkeypatch, minimum_root)
     monkeypatch.chdir(minimum_root)
-    minimum = CliRunner().invoke(
-        app, ["run", "--path", "subscription", "fix", "--goal", "minimum-fix", "--tier", "trivial"]
+    minimum = opted_in(
+        ["run", "--path", "subscription", "fix", "--goal", "minimum-fix", "--tier", "trivial"],
     )
     assert minimum.exit_code == 0, minimum.output
     minimum_manifest = _latest_manifest(minimum_root)
@@ -573,8 +581,7 @@ def test_external_plan_is_imported_hashed_reviewed_and_not_regenerated(tmp_path,
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(adapter))
     _use_local_worktree(monkeypatch, root)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "run",
             "--path",
@@ -628,8 +635,7 @@ def test_criteria_are_taken_from_the_command_line_when_supplied(tmp_path, monkey
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(ScriptedAdapter()))
     _use_local_worktree(monkeypatch, root)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "run",
             "--path",
@@ -655,8 +661,8 @@ def test_criteria_fall_back_to_the_request_and_say_so(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(ScriptedAdapter()))
     _use_local_worktree(monkeypatch, root)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app, ["run", "--path", "subscription", "add a flag", "--goal", "fallback-criteria"]
+    result = opted_in(
+        ["run", "--path", "subscription", "add a flag", "--goal", "fallback-criteria"],
     )
     assert result.exit_code == 0, result.output
     manifest = _latest_manifest(root)
@@ -696,8 +702,8 @@ def test_retry_reuses_the_approved_plan_of_an_implementation_stage_death(tmp_pat
     monkeypatch.setattr(cli_module, "default_registry", lambda *a, **k: registry(adapter))
     _use_local_worktree(monkeypatch, root)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
     assert result.exit_code == 0, result.output
     manifest = _latest_manifest(root)
@@ -712,8 +718,8 @@ def test_retry_reuses_the_approved_plan_of_an_implementation_stage_death(tmp_pat
 def test_retry_reimplements_after_worker_no_changes(tmp_path, monkeypatch):
     root, adapter = _retry_fixture(tmp_path, monkeypatch, None, cause="worker_no_changes")
 
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
 
     assert result.exit_code == 0, result.output
@@ -735,8 +741,8 @@ def test_retry_continues_saved_patch_after_remediation_no_progress(tmp_path, mon
     shutil.rmtree(source_root)
     root, adapter = _retry_fixture(tmp_path, monkeypatch, patch, cause="remediation_no_progress")
 
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
 
     assert result.exit_code == 0, result.output
@@ -761,8 +767,8 @@ def test_retry_refuses_when_the_plan_is_suspect(tmp_path, monkeypatch, cause, re
     root = repo(tmp_path)
     _dead_run(root, cause, retry_of)
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
     assert result.exit_code == 1
     assert fragment in result.output
@@ -780,8 +786,8 @@ def test_retry_refuses_trivial_validation_failure_with_fresh_run_guidance(tmp_pa
     _use_local_worktree(monkeypatch, root)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
 
     assert result.exit_code == 1
@@ -831,8 +837,7 @@ def test_retry_review_escalation_requires_and_records_resolution_reason(tmp_path
     )
     assert refused.exit_code == 1
     assert "--review-escalation-reason" in refused.output
-    accepted = command.invoke(
-        app,
+    accepted = opted_in(
         [
             "retry",
             "--path",
@@ -853,8 +858,8 @@ def test_retry_refuses_tampered_approved_plan_before_provider_call(tmp_path, mon
     root, adapter = _retry_fixture(tmp_path, monkeypatch, None)
     plan = root / ".ai/runs/20260829-101500_standard_dead/planning/approved-plan.md"
     plan.write_text("tampered plan")
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
     assert result.exit_code == 1
     assert "approved plan hash is missing or changed" in result.output
@@ -868,8 +873,8 @@ def test_retry_refuses_changed_scope_before_provider_call(tmp_path, monkeypatch)
         'schema_version: "1.0"\nproject:\n  name: demo\n  class: internal_utility\n'
         'scope:\n  include: ["src/", "docs/"]\n  exclude: []\n'
     )
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
     assert result.exit_code == 1
     assert "scope is missing or changed" in result.output
@@ -885,8 +890,8 @@ def test_retry_continues_the_saved_change_without_reimplementing(tmp_path, monke
 
     shutil.rmtree(root)
     root, adapter = _retry_fixture(tmp_path, monkeypatch, patch)
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
     assert result.exit_code == 0, result.output
     manifest = _latest_manifest(root)
@@ -914,8 +919,8 @@ def test_retry_continues_binary_and_executable_changes_from_the_archive(tmp_path
     shutil.rmtree(source_root)
     root, adapter = _retry_fixture(tmp_path, monkeypatch, patch)
 
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
 
     assert result.exit_code == 0, result.output
@@ -935,8 +940,8 @@ def test_retry_fresh_reimplements_even_when_a_change_was_saved(tmp_path, monkeyp
 
     shutil.rmtree(root)
     root, adapter = _retry_fixture(tmp_path, monkeypatch, patch)
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead", "--fresh"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead", "--fresh"],
     )
     assert result.exit_code == 0, result.output
     assert "implementation_worker" in adapter.seen
@@ -953,8 +958,8 @@ def test_retry_escalates_when_the_saved_change_no_longer_applies(tmp_path, monke
     root, adapter = _retry_fixture(tmp_path, monkeypatch, bad)
     source_patch = root / ".ai/runs/20260829-101500_standard_dead/execution/final-change.patch"
     source_bytes = source_patch.read_bytes()
-    result = CliRunner().invoke(
-        app, ["retry", "--path", "subscription", "20260829-101500_standard_dead"]
+    result = opted_in(
+        ["retry", "--path", "subscription", "20260829-101500_standard_dead"],
     )
     assert result.exit_code == 1
     assert "no longer applies" in result.output
@@ -1101,8 +1106,7 @@ def test_restart_cause_other_rechecks_saved_code_without_replanning(tmp_path, mo
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1139,8 +1143,7 @@ def test_restart_patch_accepts_a_checklist_file_asserted_absent(tmp_path, monkey
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1175,8 +1178,8 @@ def test_restart_rebases_patch_after_unrelated_docs_commit_and_records_bases(tmp
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "validate on new base"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "validate on new base"],
     )
 
     assert result.exit_code == 0, result.output
@@ -1197,8 +1200,8 @@ def test_restart_refuses_base_overlap_and_changed_base_shortcuts(tmp_path, monke
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "try overlap"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "try overlap"],
     )
 
     assert result.exit_code == 1
@@ -1225,8 +1228,7 @@ def test_restart_refuses_patch_conflict_with_destination_file_directory_change(
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1264,8 +1266,7 @@ def test_restart_detects_overlap_with_new_side_of_base_rename(tmp_path, monkeypa
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1292,8 +1293,7 @@ def test_changed_base_refuses_review_and_verification_shortcuts(tmp_path, monkey
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1326,8 +1326,8 @@ def test_restart_refuses_a_diverged_base(tmp_path, monkeypatch):
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "try divergence"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "try divergence"],
     )
 
     assert result.exit_code == 1
@@ -1345,8 +1345,8 @@ def test_changed_base_requires_fresh_validation_even_when_old_validation_passed(
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "validate changed base"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "validate changed base"],
     )
 
     assert result.exit_code == 1
@@ -1369,8 +1369,8 @@ def test_restart_refuses_changed_policy_or_context(tmp_path, monkeypatch, relati
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "try changed inputs"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "try changed inputs"],
     )
 
     assert result.exit_code == 1
@@ -1387,8 +1387,7 @@ def test_restart_verification_shortcut_requires_and_reuses_exact_evidence(tmp_pa
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1415,8 +1414,7 @@ def test_dependency_restart_reuses_review_only_when_fresh_evidence_matches(tmp_p
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1444,8 +1442,7 @@ def test_changed_ignored_dependency_evidence_requires_fresh_review(tmp_path, mon
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1473,8 +1470,7 @@ def test_restart_review_shortcut_runs_only_review_and_verification(tmp_path, mon
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1505,8 +1501,7 @@ def test_restart_imports_an_explicit_patch_against_the_saved_base(tmp_path, monk
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1537,7 +1532,7 @@ def test_status_reports_restart_stages_and_shortcut_blockers(tmp_path, monkeypat
 
 
 def test_restart_help_explains_reason_is_audit_text():
-    result = CliRunner().invoke(app, ["restart", "--path", "subscription", "--help"])
+    result = opted_in(["restart", "--path", "subscription", "--help"])
 
     assert result.exit_code == 0
     assert "audit" in result.output.lower()
@@ -1580,7 +1575,7 @@ def test_remediation_restart_with_clean_review_and_failed_verifier_does_not_run_
     if use_replacement_patch:
         args.extend(["--patch", str(replacement)])
 
-    result = CliRunner().invoke(app, args)
+    result = opted_in(args)
 
     assert result.exit_code == 1
     assert adapter.seen == ["implementation_reviewer", "verifier"]
@@ -1605,8 +1600,7 @@ def test_interrupted_restart_resumes_with_check_only_mode(tmp_path, monkeypatch)
 
     adapter.run = interrupt_review
     adapter.seen.clear()
-    first = CliRunner().invoke(
-        app,
+    first = opted_in(
         [
             "restart",
             "--path",
@@ -1622,7 +1616,7 @@ def test_interrupted_restart_resumes_with_check_only_mode(tmp_path, monkeypatch)
     assert paused.restart_mode == "check_only"
     adapter.seen.clear()
 
-    resumed = CliRunner().invoke(app, ["resume", "--path", "subscription", paused.run_id])
+    resumed = opted_in(["resume", "--path", "subscription", paused.run_id])
 
     assert resumed.exit_code == 0, resumed.output
     complete = _latest_manifest(root)
@@ -1675,8 +1669,7 @@ def test_remediation_restart_uses_fresh_review_and_bounded_worker_path(tmp_path,
     adapter.run = find_once
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1749,8 +1742,7 @@ def _restart_with_validation_failure(root, source_id, adapter, monkeypatch, tmp_
 
     adapter.run = restart_worker
     adapter.seen.clear()
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1780,8 +1772,7 @@ def test_validation_restart_allows_only_existing_gate_command_changes(tmp_path, 
     )
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
-    review_restart = CliRunner().invoke(
-        app,
+    review_restart = opted_in(
         [
             "restart",
             "--path",
@@ -1801,8 +1792,7 @@ def test_validation_restart_allows_only_existing_gate_command_changes(tmp_path, 
     assert "Restart: eligible --from validation;" in status.output
     assert "validation|review" not in status.output
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1835,8 +1825,8 @@ def test_reliability_restart_inputs_refuse_changed_declared_file_before_child(
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "recheck inputs"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "recheck inputs"],
     )
 
     assert result.exit_code == 1
@@ -1863,8 +1853,8 @@ def test_reliability_restart_inputs_allow_command_change_with_same_file(tmp_path
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "rerun changed gate"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "rerun changed gate"],
     )
 
     assert result.exit_code == 0, result.output
@@ -1941,8 +1931,7 @@ def test_reliability_saved_inputs_restart_accepts_omitted_empty_default(tmp_path
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -1986,8 +1975,8 @@ def test_check_only_restart_does_not_repair_failed_validation(tmp_path, monkeypa
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app, ["restart", "--path", "subscription", source_id, "--reason", "check saved code"]
+    result = opted_in(
+        ["restart", "--path", "subscription", source_id, "--reason", "check saved code"],
     )
 
     assert result.exit_code == 1
@@ -2031,8 +2020,7 @@ def test_restart_stops_before_validation_when_a_gate_program_is_missing(tmp_path
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -2069,7 +2057,7 @@ def test_interrupted_remediation_validation_repair_resumes_reserved_attempt(tmp_
     adapter.interrupt_repair = False
     adapter.seen.clear()
 
-    resumed = CliRunner().invoke(app, ["resume", "--path", "subscription", paused.run_id])
+    resumed = opted_in(["resume", "--path", "subscription", paused.run_id])
 
     assert resumed.exit_code == 0, resumed.output
     complete = _latest_manifest(root)
@@ -2092,8 +2080,7 @@ def test_restart_rejects_a_review_shortcut_after_the_diff_changes(tmp_path, monk
     monkeypatch.chdir(root)
     adapter.seen.clear()
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -2113,8 +2100,7 @@ def test_restart_rejects_a_review_shortcut_after_the_diff_changes(tmp_path, monk
     assert adapter.seen == []
     assert len(list((root / ".ai" / "runs").glob("*/manifest.json"))) == 1
 
-    rechecked = CliRunner().invoke(
-        app,
+    rechecked = opted_in(
         [
             "restart",
             "--path",
@@ -2160,8 +2146,7 @@ def test_restart_import_preserves_binary_and_executable_changes(tmp_path, monkey
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",
@@ -2199,8 +2184,7 @@ def test_restart_preserves_seed_patch_artifacts(tmp_path, monkeypatch):
     _restart_cli(monkeypatch, tmp_path, adapter)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",

@@ -4,10 +4,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from typer.testing import CliRunner
-
 from dev_orchestration.adapters.base import AgentResult
-from dev_orchestration.cli import app
 from dev_orchestration.domain.enums import RunState
 from dev_orchestration.domain.findings import (
     Finding,
@@ -15,7 +12,12 @@ from dev_orchestration.domain.findings import (
     Verification,
     verification_allows_completion,
 )
-from tests.test_cli_run import _failed_verification_source, _latest_manifest, _restart_cli
+from tests.test_cli_run import (
+    _failed_verification_source,
+    _latest_manifest,
+    _restart_cli,
+    opted_in,
+)
 from tests.workflow.run_helpers import execute_run
 from tests.workflow.test_phase2 import Varying, _config, _labels, _manifest
 from tests.workflow.test_runner import CRITERIA, registry, repo, script
@@ -270,8 +272,7 @@ def _restart(tmp_path, monkeypatch, *, review, answers):
 
     adapter.run = scripted
     adapter.seen.clear()
-    result = CliRunner().invoke(
-        app,
+    result = opted_in(
         [
             "restart",
             "--path",

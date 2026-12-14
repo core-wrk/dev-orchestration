@@ -136,6 +136,10 @@ class RunPathError(ValueError):
     """The role assignments do not fit the chosen --path."""
 
 
+class SubscriptionAllowanceError(RunPathError):
+    """A command would spend a subscription plan without the caller's opt-in."""
+
+
 class Vendor(StrEnum):
     """Which subscriptions a --path subscription run uses."""
 
@@ -209,6 +213,19 @@ def _expand(binding: RoleConfig, deepseek_model: str) -> RoleConfig:
 def is_hosted(binding: RoleConfig) -> bool:
     """True when the role's requests go to a hosted API rather than a subscription."""
     return binding.endpoint is not None
+
+
+def subscription_roles(path: RunPath | str, roles: Mapping[str, RoleConfig]) -> list[str]:
+    """The roles that would run on a subscription plan for this --path, sorted.
+
+    --path deepseek puts every role on a hosted endpoint, so it never needs an
+    opt-in. Everything else needs one for each role whose binding is not hosted:
+    all of them under --path subscription, and the unhosted remainder under
+    --path custom.
+    """
+    if RunPath(path) is RunPath.DEEPSEEK:
+        return []
+    return sorted(role for role, binding in roles.items() if not is_hosted(binding))
 
 
 def provider_label(binding: RoleConfig) -> str:

@@ -16,7 +16,7 @@ NEXT_ACTION: dict[RunState, str] = {
     RunState.PLAN_REVIEWED: "the plan review is being reconciled",
     RunState.PLAN_FINALIZED: "execution starts next",
     RunState.AWAITING_APPROVAL: "review the saved plan, then run `dev-orch approve RUN_ID --path PATH`",
-    RunState.APPROVED: "run `dev-orch resume RUN_ID --path subscription --checkpoint-digest DIGEST` in the linked cloud checkout",
+    RunState.APPROVED: "run `dev-orch resume RUN_ID --path subscription --allow-subscription --checkpoint-digest DIGEST` in the linked cloud checkout",
     RunState.EXECUTING: "the implementation worker is running in the isolated worktree",
     RunState.VALIDATING: "configured validation commands are running",
     RunState.IMPLEMENTATION_REVIEW: "the actual diff is being reviewed",

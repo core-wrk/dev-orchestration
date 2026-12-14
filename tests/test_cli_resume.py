@@ -7,7 +7,7 @@ from dev_orchestration.config.models import GlobalConfig
 from dev_orchestration.domain.enums import RunState
 from dev_orchestration.git.repo import GitRepo
 from dev_orchestration.workflow.runner import execute_run
-from tests.test_cli_run import repo
+from tests.test_cli_run import opted_in, repo
 from tests.workflow.test_resume import CRITERIA, Scripted, registry
 
 
@@ -34,14 +34,14 @@ def test_status_and_resume_command_preserve_saved_run(tmp_path, monkeypatch):
     assert "Next role: implementation_worker" in status.stdout
     assert "Manual action" in status.stdout
     receipt_path = first.store_root / cli.RunStore(root, first.run_id).read_manifest().checkpoint
-    bad = runner.invoke(
-        cli.app, ["resume", "--path", "subscription", first.run_id, "--checkpoint-digest", "0" * 64]
+    bad = opted_in(
+        ["resume", "--path", "subscription", first.run_id, "--checkpoint-digest", "0" * 64],
     )
     assert bad.exit_code == 1
     assert adapter.seen == []
     digest = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
-    resumed = runner.invoke(
-        cli.app, ["resume", "--path", "subscription", first.run_id, "--checkpoint-digest", digest]
+    resumed = opted_in(
+        ["resume", "--path", "subscription", first.run_id, "--checkpoint-digest", digest],
     )
     assert resumed.exit_code == 0, resumed.output
     assert "COMPLETE_LOCAL" in resumed.output
@@ -56,8 +56,7 @@ def test_run_auto_resume_option_is_saved(tmp_path, monkeypatch):
         cli, "_global_config", lambda: GlobalConfig(worktree_root=str(tmp_path / "wt"))
     )
     monkeypatch.chdir(root)
-    result = CliRunner().invoke(
-        cli.app,
+    result = opted_in(
         [
             "run",
             "--path",

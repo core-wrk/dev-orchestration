@@ -7,6 +7,7 @@ from dev_orchestration.adapters.registry import (
     OPENROUTER,
     RunPathError,
     default_registry,
+    subscription_roles,
 )
 from dev_orchestration.config.models import GlobalConfig, ProjectConfig, RoleConfig
 from dev_orchestration.domain.enums import RunState
@@ -87,6 +88,30 @@ def test_deepseek_refuses_a_subscription_role_and_names_it():
 def test_deepseek_without_the_key_stops_before_launch():
     with pytest.raises(RunPathError, match="OPENROUTER_API_KEY is not set"):
         default_registry(path="deepseek", environ={})
+
+
+def test_deepseek_lists_no_subscription_roles():
+    built = default_registry(path="deepseek", environ=KEY)
+    assert subscription_roles("deepseek", built.roles) == []
+
+
+def test_subscription_lists_every_role():
+    built = default_registry(path="subscription", environ={})
+    assert subscription_roles("subscription", built.roles) == sorted(DEFAULT_ROLES)
+
+
+def test_custom_lists_only_the_roles_left_on_a_subscription():
+    config = project({"implementation_worker": {"adapter": "deepseek"}})
+    built = default_registry(config, path="custom", environ=KEY)
+    assert subscription_roles("custom", built.roles) == sorted(
+        set(DEFAULT_ROLES) - {"implementation_worker"}
+    )
+
+
+def test_custom_with_every_role_hosted_lists_none():
+    config = project({role: {"adapter": "deepseek"} for role in DEFAULT_ROLES})
+    built = default_registry(config, path="custom", environ=KEY)
+    assert subscription_roles("custom", built.roles) == []
 
 
 def test_resume_on_another_path_is_refused_with_the_hint(tmp_path, monkeypatch):
